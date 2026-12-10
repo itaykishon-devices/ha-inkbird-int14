@@ -82,7 +82,7 @@ def test_modern_multi_sensor_layouts_match_app_model_family() -> None:
         "int31_bw": (1, 5, 0),
         "int14s_bw": (4, 20, 20),
         "int12e_bw": (2, 10, 10),
-        "int33_bw": (3, 13, 10),
+        "int33_bw": (3, 13, 13),
         "int11s_b": (1, 5, 5),
         "int14_bw": (4, 8, 8),
     }
@@ -214,7 +214,7 @@ def test_cataloged_ble_diagnostics_do_not_enable_live_support() -> None:
     assert profile.write_support == "not_supported"
 
 
-def test_int33_reads_long_probes_from_advertisements_only() -> None:
+def test_int33_reads_all_probes_from_advertisements_only() -> None:
     profile = _load_models_module().model_profile("int33_bw")
     assert profile.support_status == "experimental"
     assert profile.supports_ble_advertisement is True
@@ -229,6 +229,6 @@ def test_int33_reads_long_probes_from_advertisements_only() -> None:
     assert [[channel.key for channel in probe.live_temperature_channels] for probe in profile.probe_layout] == [
         ["food_1", "food_2", "food_3", "food_4", "ambient"],
         ["food_1", "food_2", "food_3", "food_4", "ambient"],
-        [],
+        ["food_1", "food_2", "food_3"],
     ]
     assert all(not other.supports_ble_advertisement for key, other in _load_models_module().MODEL_PROFILES.items() if key != "int33_bw")

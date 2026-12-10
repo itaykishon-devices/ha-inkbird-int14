@@ -20,7 +20,7 @@ Modern Inkbird probes are not always one probe equals one temperature. Some prob
 | `int11p_b` | `INT-11P-B` | 1 | 2 | 0 | no | no | no | cataloged |
 | `int11s_b` | `INT-11S-B` | 1 | 5 | 5 | yes | no | no | experimental, read-only |
 | `int31_bw` | `INT-31-BW` | 1 | 5 | 0 | no | no | no | cataloged |
-| `int33_bw` | `INT-33-BW` | 3 | 13 | 10 | no | no | no | experimental, read-only |
+| `int33_bw` | `INT-33-BW` | 3 | 13 | 13 | no | no | no | experimental, read-only |
 
 ## Expected Layouts
 
@@ -31,7 +31,7 @@ Modern Inkbird probes are not always one probe equals one temperature. Some prob
 | `int14s_bw` | 4 probes, each expected to expose `food_1`, `food_2`, `food_3`, `food_4` and `ambient`. |
 | `int12e_bw` | 2 probes, each expected to expose `food_1`, `food_2`, `food_3`, `food_4` and `ambient`. |
 | `int31_bw` | 1 probe expected to expose `food_1`, `food_2`, `food_3`, `food_4` and `ambient`. |
-| `int33_bw` | 2 long probes, each with `food_1`, `food_2`, `food_3`, `food_4` and `ambient`, read from BLE advertisements; probe 3 mini expected to expose 3 food channels, not yet seen in any capture. |
+| `int33_bw` | 2 long probes, each with `food_1`, `food_2`, `food_3`, `food_4` and `ambient`; probe 3 mini with `food_1`, `food_2` and `food_3`. All read from BLE advertisements. |
 | `int11s_b` | 1 probe expected to expose `food_1`, `food_2`, `food_3`, `food_4` and `ambient`. |
 
 These layouts come from the vendor app model definitions, where the app initializes physical probe records and their per-probe sensor lists. That is enough to model the expected shape, but it is not enough to claim live support for every channel. Live support also needs validated BLE frames, Tuya LAN DP mapping or cloud history mapping.
@@ -69,15 +69,15 @@ Each advertisement carries one probe. Home Assistant keys the manufacturer data 
 | --- | --- |
 | 0-1 | header, constant in every capture |
 | 2-7 | station Bluetooth address, little-endian; must match the configured address |
-| 8 | physical probe number, 1-based, matching the station's own numbering |
-| 9-21 | the same 13-byte block as INT-14S-BW FF01: Internal, Food 1-4 in Fahrenheit hundredths, Ambient in Fahrenheit tenths, one status byte |
-| 22-23 | trailer, not yet understood |
+| 8 | probe slot: 1 and 2 are the black long probes, 4 is the white mini, exposed as probe 3. Slot 3 has never been seen |
+| 9-21 | the same 13-byte block as INT-14S-BW FF01: Internal, Food 1-4 in Fahrenheit hundredths, Ambient in Fahrenheit tenths, one status byte. The mini reports Food 4 and Ambient as the `0x7FFE` absent sentinel |
+| 22-23 | trailer, not yet understood; it changes between captures of the same probe |
 
-The first hardware captures confirmed the probe numbering by warming probe 1 by hand: its block rose about 3 °C while the station showed 28.2 °C. Internal equalled the coldest food point in every block, as on INT-14S-BW. A probe charging in the station kept broadcasting its last values unchanged. The status byte read 100 in every capture and may be a battery level; it is not exposed.
+The first hardware captures confirmed the slot numbering against the station's display by warming each probe in turn, and Internal equalled the coldest food point in every block, as on INT-14S-BW. A probe charging in the station kept broadcasting its last values unchanged. The status byte read 100 in every capture and may be a battery level; it is not exposed.
 
-The white mini probe never appeared in the captures, so its three expected channels stay unmapped. Station temperature, batteries, alarms, LAN, cloud and writes are not implemented. When Home Assistant stops hearing the station, the readings become unavailable rather than keep their last values.
+Station temperature, batteries, alarms, LAN, cloud and writes are not implemented. When Home Assistant stops hearing the station, the readings become unavailable rather than keep their last values.
 
-Select `INT-33-BW` with `BLE only` or `Auto`. Advertisements arrive roughly every 30 seconds and alternate between probes, so each probe updates about once a minute.
+Select `INT-33-BW` with `BLE only` or `Auto`. Advertisements arrive roughly every 30 seconds and rotate between probes, so each probe updates every one to two minutes.
 
 ## INT-11S-B Experimental BLE
 

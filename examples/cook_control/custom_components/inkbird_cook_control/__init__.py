@@ -63,6 +63,7 @@ def discover(hass):
     core = ("internal",)
     pair = ("internal", "ambient")
     multi = ("food_1", "food_2", "food_3", "food_4", "ambient")
+    mini = ("food_1", "food_2", "food_3")
     layouts = {
         "INT-14-BW": ("int14_bw", (pair,) * 4),
         "INT-14": ("int14_bw", (pair,) * 4),  # legacy registry model
@@ -75,7 +76,7 @@ def discover(hass):
         "INT-12E-BW": ("int12e_bw", (multi,) * 2),
         "INT-11I-B": ("int11i_b", (core,)),
         "INT-11S-B": ("int11s_b", (multi,)),
-        "INT-33-BW": ("int33_bw", (multi, multi)),  # mini probe 3 is not mapped yet
+        "INT-33-BW": ("int33_bw", (multi, multi, mini)),
     }
     groups = {}
     registry = er.async_get(hass)

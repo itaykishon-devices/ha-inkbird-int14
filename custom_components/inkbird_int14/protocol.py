@@ -497,7 +497,8 @@ def parse_multisensor_temperature_payload(raw: bytes, probe_count: int, *, inclu
 
 
 INT33_ADVERTISEMENT_LENGTH = 24
-INT33_ADVERTISEMENT_MAX_PROBE = 3
+# The station numbers the white mini probe 4 in its advertisements; slot 3 has never been seen.
+INT33_ADVERTISEMENT_SLOT_TO_PROBE = {1: 1, 2: 2, 4: 3}
 
 
 def _address_bytes_le(address: str) -> bytes | None:
@@ -516,10 +517,12 @@ def parse_int33_advertisement(payload: bytes, address: str | None = None) -> dic
 
     - 0-1: header, constant in every capture;
     - 2-7: station Bluetooth address, little-endian;
-    - 8: physical probe number, 1-based, matching the station's own numbering;
+    - 8: probe slot: 1 and 2 are the black long probes, 4 the white mini, which
+      this integration exposes as probe 3;
     - 9-21: the 13-byte multisensor block also used by INT-14S-BW FF01
       (Internal, Food 1-4 in Fahrenheit hundredths, Ambient in Fahrenheit
-      tenths, one status byte);
+      tenths, one status byte). The mini reports Food 4 and Ambient as the
+      0x7FFE absent sentinel;
     - 22-23: trailer, not yet understood.
 
     With ``address`` given, the embedded address must match, so a neighbouring
@@ -527,8 +530,9 @@ def parse_int33_advertisement(payload: bytes, address: str | None = None) -> dic
     """
     if len(payload) != INT33_ADVERTISEMENT_LENGTH:
         return None
-    probe = payload[8]
-    if probe < 1 or probe > INT33_ADVERTISEMENT_MAX_PROBE:
+    slot = payload[8]
+    probe = INT33_ADVERTISEMENT_SLOT_TO_PROBE.get(slot)
+    if probe is None:
         return None
     if address is not None:
         expected = _address_bytes_le(address)
@@ -539,6 +543,7 @@ def parse_int33_advertisement(payload: bytes, address: str | None = None) -> dic
         return None
     probe_data = dict(block["probes"][0])
     probe_data["probe"] = probe
+    probe_data["slot"] = slot
     return {
         **block,
         "probes": [probe_data],

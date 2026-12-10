@@ -4,16 +4,16 @@
 
 - INT-33-BW moves from cataloged to experimental, read-only. The station
   broadcasts one long-probe block per BLE advertisement, in the same 13-byte
-  layout as the INT-14S-BW FF01 frame, so Home Assistant reads Food 1-4 and
-  Ambient for probes 1 and 2 without ever connecting. The station's single
-  connection stays free.
+  layout as the INT-14S-BW FF01 frame, so Home Assistant reads all 13 points
+  without ever connecting: Food 1-4 and Ambient on the two black probes, and
+  Food 1-3 on the white mini, which the station numbers 4 and this integration
+  exposes as probe 3. The station's single connection stays free.
 - Advertisements are matched by content and must carry the configured station
   address, so a neighbouring station cannot feed this one's entities. Readings
   become unavailable when Home Assistant stops hearing the station.
-- The white mini probe (probe 3) has not appeared in any advertisement capture
-  and stays unmapped. Station temperature, batteries, alarms, LAN, cloud and
-  writes are not implemented for this model.
-- Cook Control recognises INT-33-BW probes 1 and 2 as read-only multi-point
+- Station temperature, batteries, alarms, LAN, cloud and writes are not
+  implemented for this model.
+- Cook Control recognises all three INT-33-BW probes as read-only multi-point
   probes, with the published food and ambient limits.
 
 ## Cook Control 1.4.1 - live cooking grid and oven status

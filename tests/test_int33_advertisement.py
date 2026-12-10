@@ -29,6 +29,8 @@ PROBE_1_ROOM = _HEADER + bytes.fromhex("01" + "c11dc21dc11dc91dcc1d" + "f602" + 
 PROBE_2_DOCKED = _HEADER + bytes.fromhex("02" + "011e0f1e1d1e291e011e" + "0303" + "64" + "3944")
 # Probe 1 held in a hand; the station showed 28.2 °C.
 PROBE_1_HELD = _HEADER + bytes.fromhex("01" + "b21fe01fb21fde1f1721" + "0c03" + "64" + "3844")
+# White mini, broadcast in slot 4: three food points, Food 4 and Ambient absent.
+MINI_SLOT_4 = _HEADER + bytes.fromhex("04" + "a01ebd1eb01ea01efe7f" + "fe7f" + "64" + "3854")
 
 
 def _protocol():
@@ -56,9 +58,9 @@ def test_held_probe_decodes_to_the_station_reading() -> None:
 
 def test_internal_is_the_coldest_food_point_in_every_capture() -> None:
     protocol = _protocol()
-    for payload in (PROBE_1_ROOM, PROBE_2_DOCKED, PROBE_1_HELD):
+    for payload in (PROBE_1_ROOM, PROBE_2_DOCKED, PROBE_1_HELD, MINI_SLOT_4):
         (probe,) = protocol.parse_int33_advertisement(payload, ADDRESS)["probes"]
-        assert probe["internal_f_hundredths"] == min(probe["food_f_hundredths"])
+        assert probe["internal_f_hundredths"] == min(value for value in probe["food_f_hundredths"] if value is not None)
 
 
 def test_probe_number_comes_from_the_payload() -> None:
@@ -66,6 +68,14 @@ def test_probe_number_comes_from_the_payload() -> None:
     assert probe["probe"] == 2
     assert probe["food_f_hundredths"] == [7695, 7709, 7721, 7681]
     assert probe["ambient_f_tenths"] == 771
+
+
+def test_mini_in_slot_4_is_probe_3_with_three_food_points() -> None:
+    (probe,) = _protocol().parse_int33_advertisement(MINI_SLOT_4, ADDRESS)["probes"]
+    assert probe["probe"] == 3
+    assert probe["slot"] == 4
+    assert probe["food_f_tenths"] == [787, 786, 784, None]
+    assert probe["ambient_f_tenths"] is None
 
 
 def test_redacted_hex_drops_the_station_address() -> None:
@@ -80,7 +90,7 @@ def test_rejects_other_stations_lengths_and_probe_numbers() -> None:
     assert protocol.parse_int33_advertisement(PROBE_1_ROOM, "not-an-address") is None
     assert protocol.parse_int33_advertisement(PROBE_1_ROOM[:-1], ADDRESS) is None
     assert protocol.parse_int33_advertisement(PROBE_1_ROOM + b"\x00", ADDRESS) is None
-    for probe in (0, 4, 0xFF):
+    for probe in (0, 3, 5, 0xFF):
         payload = PROBE_1_ROOM[:8] + bytes([probe]) + PROBE_1_ROOM[9:]
         assert protocol.parse_int33_advertisement(payload, ADDRESS) is None
 
@@ -166,6 +176,7 @@ def test_advertisements_fill_each_probe_and_set_the_transport(monkeypatch) -> No
     callback = registered["advertisement"][0]
 
     callback(_info(PROBE_1_HELD), None)
+    callback(_info(MINI_SLOT_4), None)
     callback(_info(PROBE_2_DOCKED, rssi=-62), None)
 
     data = runtime.data
@@ -173,8 +184,9 @@ def test_advertisements_fill_each_probe_and_set_the_transport(monkeypatch) -> No
     assert data["probe_1_ambient_f_tenths"] == 780
     assert [data[f"probe_2_food_{index}_f_tenths"] for index in range(1, 5)] == [770, 771, 772, 768]
     assert data["probe_2_ambient_f_tenths"] == 771
+    assert [data[f"probe_3_food_{index}_f_tenths"] for index in range(1, 4)] == [787, 786, 784]
     assert data["ble_advertisement_rssi"] == -62
-    assert data["ble_advertisement_count"] == 2
+    assert data["ble_advertisement_count"] == 3
     assert data["last_transport"] == "ble_advertisement_int33"
     assert data["active_transport"] == "ble_advertisement"
     assert "ffeeddccbbaa" not in data["probe_1_advertisement_hex"]

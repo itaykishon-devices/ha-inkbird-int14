@@ -170,14 +170,12 @@ def _expected_multi_sensor_layout(probe_count: int, sensor_count: int = 4) -> tu
 
 
 def _int33_layout() -> tuple[ProbeLayout, ...]:
-    """Two long probes decoded from advertisements; the mini probe is expected only.
+    """Two long probes and the white mini, all decoded from advertisements.
 
-    The station broadcasts one long-probe block per advertisement. The white mini
-    probe has not appeared in any captured advertisement, so its three expected
-    food channels stay unmapped until a capture shows where it is reported.
+    The mini has three food sensors and no ambient sensor.
     """
     long_probe_channels = _mapped_multi_sensor_probe(4)
-    mini_probe_channels = tuple(TemperatureChannel(f"food_{index}", f"Food {index}") for index in range(1, 4))
+    mini_probe_channels = tuple(TemperatureChannel(f"food_{index}", f"Food {index}", parser_key=f"food_{index}") for index in range(1, 4))
     return (
         ProbeLayout(index=1, label="Probe 1 long", channels=long_probe_channels),
         ProbeLayout(index=2, label="Probe 2 long", channels=long_probe_channels),
@@ -405,8 +403,8 @@ MODEL_PROFILES: dict[str, InkbirdIntModelProfile] = {
         write_support="not_supported",
         support_status="experimental",
         notes=(
-            "Passive BLE advertisements carry one long-probe block at a time: Internal, Food 1-4 and Ambient. "
-            "The mini probe has not been seen in advertisements; GATT, LAN, cloud and writes are not implemented."
+            "Passive BLE advertisements carry one probe block at a time: Food 1-4 and Ambient for the long probes, "
+            "Food 1-3 for the mini. GATT, LAN, cloud and writes are not implemented."
         ),
         supports_base_temperature=False,
         allows_ble_diagnostics=True,
