@@ -1,0 +1,222 @@
+"""INT-33-BW passive advertisement decoding and runtime handling.
+
+Payloads are real captures from an INT-33-BW station, as Home Assistant stores
+them (the first two manufacturer-data bytes are its company-ID key). Only the
+embedded station address has been replaced with AA:BB:CC:DD:EE:FF.
+"""
+
+from __future__ import annotations
+
+import ast
+import asyncio
+import importlib.util
+import logging
+import runpy
+import sys
+import time
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
+COMPONENT = Path(__file__).resolve().parents[1] / "custom_components" / "inkbird_int14"
+ADDRESS = "AA:BB:CC:DD:EE:FF"
+COMPANY_ID = 0xDB1B
+_HEADER = bytes.fromhex("c369") + bytes.fromhex("ffeeddccbbaa")
+
+# Probe 1, room temperature: Internal 76.17 °F, Food 76.18/76.17/76.25/76.28 °F, Ambient 75.8 °F.
+PROBE_1_ROOM = _HEADER + bytes.fromhex("01" + "c11dc21dc11dc91dcc1d" + "f602" + "64" + "3844")
+# Probe 2, charging in the station; broadcast unchanged for 161 s.
+PROBE_2_DOCKED = _HEADER + bytes.fromhex("02" + "011e0f1e1d1e291e011e" + "0303" + "64" + "3944")
+# Probe 1 held in a hand; the station showed 28.2 °C.
+PROBE_1_HELD = _HEADER + bytes.fromhex("01" + "b21fe01fb21fde1f1721" + "0c03" + "64" + "3844")
+
+
+def _protocol():
+    spec = importlib.util.spec_from_file_location("int33_protocol", COMPONENT / "protocol.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _c(f_tenths: int) -> float:
+    return round((f_tenths / 10 - 32) / 1.8, 2)
+
+
+def test_held_probe_decodes_to_the_station_reading() -> None:
+    parsed = _protocol().parse_int33_advertisement(PROBE_1_HELD, ADDRESS)
+    (probe,) = parsed["probes"]
+    assert probe["probe"] == 1
+    assert probe["internal_f_hundredths"] == 8114
+    assert probe["food_f_hundredths"] == [8160, 8114, 8158, 8471]
+    assert [_c(value) for value in probe["food_f_tenths"]] == [27.56, 27.28, 27.56, 29.28]
+    assert _c(probe["ambient_f_tenths"]) == 25.56
+    assert probe["status"] == 100
+    assert parsed["trailer_hex"] == "3844"
+
+
+def test_internal_is_the_coldest_food_point_in_every_capture() -> None:
+    protocol = _protocol()
+    for payload in (PROBE_1_ROOM, PROBE_2_DOCKED, PROBE_1_HELD):
+        (probe,) = protocol.parse_int33_advertisement(payload, ADDRESS)["probes"]
+        assert probe["internal_f_hundredths"] == min(probe["food_f_hundredths"])
+
+
+def test_probe_number_comes_from_the_payload() -> None:
+    (probe,) = _protocol().parse_int33_advertisement(PROBE_2_DOCKED, ADDRESS)["probes"]
+    assert probe["probe"] == 2
+    assert probe["food_f_hundredths"] == [7695, 7709, 7721, 7681]
+    assert probe["ambient_f_tenths"] == 771
+
+
+def test_redacted_hex_drops_the_station_address() -> None:
+    parsed = _protocol().parse_int33_advertisement(PROBE_1_ROOM, ADDRESS)
+    assert "ffeeddccbbaa" not in parsed["redacted_hex"]
+    assert parsed["redacted_hex"] == "c369" + "00" * 6 + PROBE_1_ROOM[8:].hex()
+
+
+def test_rejects_other_stations_lengths_and_probe_numbers() -> None:
+    protocol = _protocol()
+    assert protocol.parse_int33_advertisement(PROBE_1_ROOM, "AA:BB:CC:DD:EE:00") is None
+    assert protocol.parse_int33_advertisement(PROBE_1_ROOM, "not-an-address") is None
+    assert protocol.parse_int33_advertisement(PROBE_1_ROOM[:-1], ADDRESS) is None
+    assert protocol.parse_int33_advertisement(PROBE_1_ROOM + b"\x00", ADDRESS) is None
+    for probe in (0, 4, 0xFF):
+        payload = PROBE_1_ROOM[:8] + bytes([probe]) + PROBE_1_ROOM[9:]
+        assert protocol.parse_int33_advertisement(payload, ADDRESS) is None
+
+
+def test_find_matches_by_content_not_by_company_id() -> None:
+    protocol = _protocol()
+    found = protocol.find_int33_advertisement({0x004C: b"\x12\x02\x00\x01", 0x1234: PROBE_1_ROOM}, ADDRESS)
+    assert found["company_id"] == 0x1234
+    assert found["probes"][0]["probe"] == 1
+    assert protocol.find_int33_advertisement({COMPANY_ID: PROBE_1_ROOM}, "AA:BB:CC:DD:EE:00") is None
+    assert protocol.find_int33_advertisement({}, ADDRESS) is None
+
+
+def _runtime(monkeypatch, transport_mode="BLE only"):
+    spec = importlib.util.spec_from_file_location("int33_models", COMPONENT / "models.py")
+    models = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, models)
+    spec.loader.exec_module(models)
+
+    registered = {}
+    bluetooth = ModuleType("homeassistant.components.bluetooth")
+    bluetooth.BluetoothCallbackMatcher = lambda **kwargs: kwargs
+    bluetooth.BluetoothScanningMode = SimpleNamespace(PASSIVE="passive", ACTIVE="active")
+    bluetooth.async_last_service_info = Mock(return_value=None)
+
+    def register_callback(hass, callback, matcher, mode):
+        registered["advertisement"] = (callback, matcher, mode)
+        return registered.setdefault("unsub_advertisement", Mock())
+
+    def track_unavailable(hass, callback, address, connectable):
+        registered["unavailable"] = (callback, address, connectable)
+        return registered.setdefault("unsub_unavailable", Mock())
+
+    bluetooth.async_register_callback = register_callback
+    bluetooth.async_track_unavailable = track_unavailable
+    components = ModuleType("homeassistant.components")
+    components.bluetooth = bluetooth
+    for name, module in {
+        "homeassistant": ModuleType("homeassistant"),
+        "homeassistant.components": components,
+        "homeassistant.components.bluetooth": bluetooth,
+    }.items():
+        monkeypatch.setitem(sys.modules, name, module)
+
+    namespace = runpy.run_path(str(COMPONENT / "const.py"))
+    namespace.update(vars(models))
+    namespace.update(runpy.run_path(str(COMPONENT / "protocol.py")))
+    namespace.update(
+        asyncio=asyncio,
+        time=time,
+        logging=logging,
+        BleakClient=Mock(),
+        BLEDevice=Mock(return_value=object()),
+        establish_connection=AsyncMock(),
+    )
+    tree = ast.parse((COMPONENT / "runtime.py").read_text(encoding="utf-8"))
+    tree.body = [node for node in tree.body if not isinstance(node, (ast.Import, ast.ImportFrom))]
+    tree.body.insert(0, ast.ImportFrom(module="__future__", names=[ast.alias(name="annotations")], level=0))
+    exec(compile(ast.fix_missing_locations(tree), str(COMPONENT / "runtime.py"), "exec"), namespace)
+    runtime = namespace["Int14Runtime"](SimpleNamespace(), ADDRESS, transport_mode, model="int33_bw")
+    return runtime, registered, bluetooth
+
+
+def _info(payload, rssi=-56):
+    return SimpleNamespace(manufacturer_data={COMPANY_ID: payload}, rssi=rssi)
+
+
+def test_listener_is_passive_and_scoped_to_the_station(monkeypatch) -> None:
+    runtime, registered, _ = _runtime(monkeypatch)
+    runtime._start_advertisement_listener()
+    _, matcher, mode = registered["advertisement"]
+    assert matcher == {"address": ADDRESS, "connectable": False}
+    assert mode == "passive"
+    assert registered["unavailable"][1:] == (ADDRESS, False)
+    assert runtime.ble_enabled is False  # No GATT connection loop for this profile.
+
+
+def test_advertisements_fill_each_probe_and_set_the_transport(monkeypatch) -> None:
+    runtime, registered, _ = _runtime(monkeypatch)
+    updates = []
+    runtime.add_listener(lambda: updates.append(1))
+    runtime._start_advertisement_listener()
+    callback = registered["advertisement"][0]
+
+    callback(_info(PROBE_1_HELD), None)
+    callback(_info(PROBE_2_DOCKED, rssi=-62), None)
+
+    data = runtime.data
+    assert [data[f"probe_1_food_{index}_f_tenths"] for index in range(1, 5)] == [816, 811, 816, 847]
+    assert data["probe_1_ambient_f_tenths"] == 780
+    assert [data[f"probe_2_food_{index}_f_tenths"] for index in range(1, 5)] == [770, 771, 772, 768]
+    assert data["probe_2_ambient_f_tenths"] == 771
+    assert data["ble_advertisement_rssi"] == -62
+    assert data["ble_advertisement_count"] == 2
+    assert data["last_transport"] == "ble_advertisement_int33"
+    assert data["active_transport"] == "ble_advertisement"
+    assert "ffeeddccbbaa" not in data["probe_1_advertisement_hex"]
+    assert "ffeeddccbbaa" not in data["last_raw_hex"]
+    assert data["base_temp_f_tenths"] is None
+    assert len(updates) >= 2
+
+
+def test_cached_advertisement_is_applied_at_start(monkeypatch) -> None:
+    runtime, _, bluetooth = _runtime(monkeypatch)
+    bluetooth.async_last_service_info.return_value = _info(PROBE_1_ROOM)
+    runtime._start_advertisement_listener()
+    assert runtime.data["probe_1_food_1_f_tenths"] == 762
+
+
+def test_ignores_other_stations_and_respects_transport_mode(monkeypatch) -> None:
+    runtime, registered, _ = _runtime(monkeypatch)
+    runtime._start_advertisement_listener()
+    callback = registered["advertisement"][0]
+    foreign = PROBE_1_HELD[:2] + bytes.fromhex("00eeddccbbaa") + PROBE_1_HELD[8:]
+    callback(_info(foreign), None)
+    assert "probe_1_food_1_f_tenths" not in runtime.data
+
+    asyncio.run(runtime.set_transport_mode("Wi-Fi LAN only"))
+    callback(_info(PROBE_1_HELD), None)
+    assert "probe_1_food_1_f_tenths" not in runtime.data
+    assert runtime.data["ble_advertisement_enabled"] is False
+
+
+def test_unavailable_station_clears_readings(monkeypatch) -> None:
+    runtime, registered, _ = _runtime(monkeypatch)
+    runtime._start_advertisement_listener()
+    registered["advertisement"][0](_info(PROBE_1_HELD), None)
+    registered["unavailable"][0](SimpleNamespace(address=ADDRESS))
+    assert all(runtime.data[f"probe_1_food_{index}_f_tenths"] is None for index in range(1, 5))
+    assert runtime.data["probe_1_ambient_f_tenths"] is None
+    assert runtime.data["active_transport"] != "ble_advertisement"
+
+
+def test_stop_unsubscribes_both_callbacks(monkeypatch) -> None:
+    runtime, registered, _ = _runtime(monkeypatch)
+    runtime._start_advertisement_listener()
+    asyncio.run(runtime.stop())
+    registered["unsub_advertisement"].assert_called_once_with()
+    registered["unsub_unavailable"].assert_called_once_with()

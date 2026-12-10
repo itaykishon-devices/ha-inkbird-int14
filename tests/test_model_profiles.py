@@ -82,7 +82,7 @@ def test_modern_multi_sensor_layouts_match_app_model_family() -> None:
         "int31_bw": (1, 5, 0),
         "int14s_bw": (4, 20, 20),
         "int12e_bw": (2, 10, 10),
-        "int33_bw": (3, 13, 0),
+        "int33_bw": (3, 13, 10),
         "int11s_b": (1, 5, 5),
         "int14_bw": (4, 8, 8),
     }
@@ -95,7 +95,7 @@ def test_modern_multi_sensor_layouts_match_app_model_family() -> None:
 
 def test_cataloged_profiles_do_not_expose_live_channels() -> None:
     models = _load_models_module()
-    for profile_key in ("int11p_b", "int31_bw", "int33_bw"):
+    for profile_key in ("int11p_b", "int31_bw"):
         profile = models.model_profile(profile_key)
         assert profile.support_status == "cataloged"
         assert profile.has_live_runtime_data is False
@@ -122,7 +122,7 @@ def test_transport_capabilities_are_not_overstated() -> None:
     assert models.model_profile("int11i_b").continuous_gatt_polling is True
     assert models.model_profile("int11i_b").ble_auth_mode == models.AUTH_MODE_GATT_POLL
     assert models.model_profile("int11p_b").write_support == "not_supported"
-    for profile_key in ("int11p_b", "int31_bw", "int33_bw"):
+    for profile_key in ("int11p_b", "int31_bw"):
         profile = models.model_profile(profile_key)
         assert profile.support_status == "cataloged"
         assert profile.supports_ble_snapshot is False
@@ -212,3 +212,23 @@ def test_cataloged_ble_diagnostics_do_not_enable_live_support() -> None:
     assert profile.has_live_runtime_data is False
     assert profile.live_temperature_channel_count == 0
     assert profile.write_support == "not_supported"
+
+
+def test_int33_reads_long_probes_from_advertisements_only() -> None:
+    profile = _load_models_module().model_profile("int33_bw")
+    assert profile.support_status == "experimental"
+    assert profile.supports_ble_advertisement is True
+    assert profile.has_live_runtime_data is True
+    assert profile.supports_ble_snapshot is False
+    assert profile.supports_lan is False
+    assert profile.supports_cloud_history is False
+    assert profile.write_support == "not_supported"
+    assert profile.supports_base_temperature is False
+    assert profile.supports_protocol_state is False
+    assert profile.supports_ble_diagnostics is True
+    assert [[channel.key for channel in probe.live_temperature_channels] for probe in profile.probe_layout] == [
+        ["food_1", "food_2", "food_3", "food_4", "ambient"],
+        ["food_1", "food_2", "food_3", "food_4", "ambient"],
+        [],
+    ]
+    assert all(not other.supports_ble_advertisement for key, other in _load_models_module().MODEL_PROFILES.items() if key != "int33_bw")

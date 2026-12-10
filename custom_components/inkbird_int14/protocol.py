@@ -496,6 +496,72 @@ def parse_multisensor_temperature_payload(raw: bytes, probe_count: int, *, inclu
     }
 
 
+INT33_ADVERTISEMENT_LENGTH = 24
+INT33_ADVERTISEMENT_MAX_PROBE = 3
+
+
+def _address_bytes_le(address: str) -> bytes | None:
+    try:
+        raw = bytes.fromhex(address.replace(":", "").replace("-", ""))
+    except ValueError:
+        return None
+    return raw[::-1] if len(raw) == 6 else None
+
+
+def parse_int33_advertisement(payload: bytes, address: str | None = None) -> dict[str, Any] | None:
+    """Decode one probe block from an INT-33-BW manufacturer-data advertisement.
+
+    Home Assistant strips the first two manufacturer-data bytes as a company ID,
+    leaving 24 bytes:
+
+    - 0-1: header, constant in every capture;
+    - 2-7: station Bluetooth address, little-endian;
+    - 8: physical probe number, 1-based, matching the station's own numbering;
+    - 9-21: the 13-byte multisensor block also used by INT-14S-BW FF01
+      (Internal, Food 1-4 in Fahrenheit hundredths, Ambient in Fahrenheit
+      tenths, one status byte);
+    - 22-23: trailer, not yet understood.
+
+    With ``address`` given, the embedded address must match, so a neighbouring
+    station's advertisement cannot be applied to this one.
+    """
+    if len(payload) != INT33_ADVERTISEMENT_LENGTH:
+        return None
+    probe = payload[8]
+    if probe < 1 or probe > INT33_ADVERTISEMENT_MAX_PROBE:
+        return None
+    if address is not None:
+        expected = _address_bytes_le(address)
+        if expected is None or payload[2:8] != expected:
+            return None
+    block = parse_multisensor_temperature_payload(payload[9:22], 1, includes_base_temperature=False)
+    if block is None:
+        return None
+    probe_data = dict(block["probes"][0])
+    probe_data["probe"] = probe
+    return {
+        **block,
+        "probes": [probe_data],
+        "raw_hex": payload.hex(),
+        "redacted_hex": (payload[0:2] + bytes(6) + payload[8:]).hex(),
+        "header_hex": payload[0:2].hex(),
+        "trailer_hex": payload[22:24].hex(),
+    }
+
+
+def find_int33_advertisement(manufacturer_data: Mapping[int, bytes], address: str) -> dict[str, Any] | None:
+    """Return the first manufacturer-data entry that decodes as this station's probe block.
+
+    The two bytes Home Assistant treats as a company ID are part of Inkbird's own
+    payload, not a registered identifier, so entries are matched by content.
+    """
+    for company_id, payload in manufacturer_data.items():
+        parsed = parse_int33_advertisement(bytes(payload), address)
+        if parsed is not None:
+            return {**parsed, "company_id": company_id}
+    return None
+
+
 def crc8_atm(raw: bytes) -> int:
     """Return CRC-8/ATM (poly 0x07, init 0x00) used by INT-14S LAN DP109."""
     crc = 0

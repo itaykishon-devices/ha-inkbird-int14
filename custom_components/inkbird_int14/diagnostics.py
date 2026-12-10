@@ -47,6 +47,10 @@ TO_REDACT = {
 RUNTIME_DIAGNOSTIC_KEYS = {
     "active_transport",
     "base_temp_f_tenths",
+    "ble_advertisement_count",
+    "ble_advertisement_enabled",
+    "ble_advertisement_last_epoch_s",
+    "ble_advertisement_rssi",
     "ble_connected",
     "ble_enabled",
     "ble_poll_seconds",
@@ -78,7 +82,8 @@ RUNTIME_DIAGNOSTIC_KEYS = {
     "transport_mode",
 }
 MULTISENSOR_RUNTIME_KEY_PATTERN = re.compile(
-    r"probe_[1-4]_(?:internal_(?:f_tenths|raw_f_hundredths)|food_[1-4]_f_tenths|ambient_f_tenths|multisensor_status)"
+    r"probe_[1-4]_(?:internal_(?:f_tenths|raw_f_hundredths)|food_[1-4]_f_tenths|ambient_f_tenths|multisensor_status"
+    r"|advertisement_hex|last_update_epoch_s)"
 )
 MAC_PATTERN = re.compile(r"(?i)(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}")
 IPV4_PATTERN = re.compile(r"(?<!\d)(?:\d{1,3}\.){3}\d{1,3}(?!\d)")

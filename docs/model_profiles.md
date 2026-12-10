@@ -20,7 +20,7 @@ Modern Inkbird probes are not always one probe equals one temperature. Some prob
 | `int11p_b` | `INT-11P-B` | 1 | 2 | 0 | no | no | no | cataloged |
 | `int11s_b` | `INT-11S-B` | 1 | 5 | 5 | yes | no | no | experimental, read-only |
 | `int31_bw` | `INT-31-BW` | 1 | 5 | 0 | no | no | no | cataloged |
-| `int33_bw` | `INT-33-BW` | 3 | 13 | 0 | no | no | no | cataloged |
+| `int33_bw` | `INT-33-BW` | 3 | 13 | 10 | no | no | no | experimental, read-only |
 
 ## Expected Layouts
 
@@ -31,7 +31,7 @@ Modern Inkbird probes are not always one probe equals one temperature. Some prob
 | `int14s_bw` | 4 probes, each expected to expose `food_1`, `food_2`, `food_3`, `food_4` and `ambient`. |
 | `int12e_bw` | 2 probes, each expected to expose `food_1`, `food_2`, `food_3`, `food_4` and `ambient`. |
 | `int31_bw` | 1 probe expected to expose `food_1`, `food_2`, `food_3`, `food_4` and `ambient`. |
-| `int33_bw` | 2 long probes expected to expose 4 food channels plus ambient; probe 3 mini expected to expose 3 food channels. |
+| `int33_bw` | 2 long probes, each with `food_1`, `food_2`, `food_3`, `food_4` and `ambient`, read from BLE advertisements; probe 3 mini expected to expose 3 food channels, not yet seen in any capture. |
 | `int11s_b` | 1 probe expected to expose `food_1`, `food_2`, `food_3`, `food_4` and `ambient`. |
 
 These layouts come from the vendor app model definitions, where the app initializes physical probe records and their per-probe sensor lists. That is enough to model the expected shape, but it is not enough to claim live support for every channel. Live support also needs validated BLE frames, Tuya LAN DP mapping or cloud history mapping.
@@ -57,7 +57,27 @@ Cloud live data and cloud writes are not supported for any profile. Cloud histor
 
 Cataloged profiles are selectable only so owners can report the exact model and so Home Assistant creates the right device identity while testing. They do not enable live BLE parsing, Tuya LAN, cloud history or writes yet.
 
-`INT-31-BW` and `INT-33-BW` remain in this state pending hardware captures.
+`INT-31-BW` remains in this state pending hardware captures.
+
+## INT-33-BW Experimental BLE Advertisements
+
+The INT-33-BW station broadcasts probe temperatures in its BLE advertisements, so this profile reads them passively: Home Assistant never connects, and the station's single connection stays free. A GATT connection to the station timed out on the first hardware test, with a strong signal and free adapter slots, so no connected path is enabled.
+
+Each advertisement carries one probe. Home Assistant keys the manufacturer data by its first two bytes as if they were a company ID; they are part of Inkbird's own payload, so the integration matches the remaining 24 bytes by content instead:
+
+| Bytes | Meaning |
+| --- | --- |
+| 0-1 | header, constant in every capture |
+| 2-7 | station Bluetooth address, little-endian; must match the configured address |
+| 8 | physical probe number, 1-based, matching the station's own numbering |
+| 9-21 | the same 13-byte block as INT-14S-BW FF01: Internal, Food 1-4 in Fahrenheit hundredths, Ambient in Fahrenheit tenths, one status byte |
+| 22-23 | trailer, not yet understood |
+
+The first hardware captures confirmed the probe numbering by warming probe 1 by hand: its block rose about 3 °C while the station showed 28.2 °C. Internal equalled the coldest food point in every block, as on INT-14S-BW. A probe charging in the station kept broadcasting its last values unchanged. The status byte read 100 in every capture and may be a battery level; it is not exposed.
+
+The white mini probe never appeared in the captures, so its three expected channels stay unmapped. Station temperature, batteries, alarms, LAN, cloud and writes are not implemented. When Home Assistant stops hearing the station, the readings become unavailable rather than keep their last values.
+
+Select `INT-33-BW` with `BLE only` or `Auto`. Advertisements arrive roughly every 30 seconds and alternate between probes, so each probe updates about once a minute.
 
 ## INT-11S-B Experimental BLE
 

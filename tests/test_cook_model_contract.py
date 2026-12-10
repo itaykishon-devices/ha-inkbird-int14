@@ -167,7 +167,7 @@ def test_loss_of_supported_profile_withdraws_cached_device_controls_even_when_ol
     m.engine.discover(ns["discover"](hass))
     before = m.snapshot()["devices"][0]
     assert any(eid.startswith(WRITABLE) for eid in before["inspection"])
-    device.model = "INT-33-BW"
+    device.model = "INT-31-BW"
     assert ns["discover"](hass) == []  # Same registry ID, now catalog-only.
     m.engine.discover(ns["discover"](hass))
     assert hass.states.get(state_id).state == "85"

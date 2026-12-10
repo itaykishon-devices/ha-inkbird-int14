@@ -59,8 +59,10 @@ def test_registry_matches_only_native_live_point_keys(profile):
         return
     (descriptor,) = found
     assert descriptor["model"] == profile.key
-    assert [r["id"] for r in descriptor["layout"]] == [str(p.index) for p in profile.probe_layout]
-    for row, probe in zip(descriptor["layout"], profile.probe_layout, strict=True):
+    # A probe with no mapped channel yet (the INT-33-BW mini) has no row.
+    live_probes = [p for p in profile.probe_layout if p.live_temperature_channels]
+    assert [r["id"] for r in descriptor["layout"]] == [str(p.index) for p in live_probes]
+    for row, probe in zip(descriptor["layout"], live_probes, strict=True):
         expected = [
             (
                 "temperature" if c.key == "food" else c.key,

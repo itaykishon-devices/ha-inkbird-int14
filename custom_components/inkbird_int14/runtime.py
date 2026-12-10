@@ -55,6 +55,7 @@ from .protocol import (
     build_unit_command,
     c_tenths_to_f_tenths,
     diagnostic_snapshot_query_chunks,
+    find_int33_advertisement,
     init_command_chunks,
     normalize_target_mode,
     parse_battery_payload,
@@ -89,6 +90,7 @@ BLE_DIAGNOSTIC_CAPTURE_SECONDS = 8
 BLE_DIAGNOSTIC_AUTH_TIMEOUT_SECONDS = 5
 BLE_DIAGNOSTIC_MAX_NOTIFICATIONS = 64
 BLE_DIAGNOSTIC_HEX_LIMIT = 320
+BLE_ADVERTISEMENT_FRESH_SECONDS = 180
 
 
 def _normalize_ble_name(value: object) -> str:
@@ -127,6 +129,7 @@ class Int14Runtime:
         self._ble_disconnected = asyncio.Event()
         self._auth_challenge_event = asyncio.Event()
         self._auth_ack_event = asyncio.Event()
+        self._advertisement_unsubs: list[Callable[[], None]] = []
         self._refresh_transport_state(notify=False)
 
     @property
@@ -165,6 +168,8 @@ class Int14Runtime:
         return remove
 
     def start(self) -> None:
+        if self.profile.supports_ble_advertisement and not self._advertisement_unsubs:
+            self._start_advertisement_listener()
         if self._task is None:
             self._task = asyncio.create_task(self._run())
         if self._cloud_task is None and self.cloud_history_config is not None:
@@ -184,6 +189,9 @@ class Int14Runtime:
             await self._client.disconnect()
 
     async def stop(self) -> None:
+        for unsub in self._advertisement_unsubs:
+            unsub()
+        self._advertisement_unsubs = []
         if self._task is not None:
             self._task.cancel()
             try:
@@ -333,6 +341,61 @@ class Int14Runtime:
         if self.transport_mode != TRANSPORT_MODE_AUTO:
             return False
         return not (self.profile.supports_lan and self.lan_config is not None and self.lan_config.is_complete)
+
+    @property
+    def advertisement_enabled(self) -> bool:
+        return self.profile.supports_ble_advertisement and self.transport_mode in {TRANSPORT_MODE_AUTO, TRANSPORT_MODE_BLE_ONLY}
+
+    def _start_advertisement_listener(self) -> None:
+        """Listen for this station's advertisements; no connection is opened."""
+        from homeassistant.components import bluetooth
+
+        self._advertisement_unsubs = [
+            bluetooth.async_register_callback(
+                self.hass,
+                self._advertisement,
+                bluetooth.BluetoothCallbackMatcher(address=self.address, connectable=False),
+                bluetooth.BluetoothScanningMode.PASSIVE,
+            ),
+            bluetooth.async_track_unavailable(self.hass, self._advertisement_unavailable, self.address, connectable=False),
+        ]
+        latest = bluetooth.async_last_service_info(self.hass, self.address, connectable=False)
+        if latest is not None:
+            self._advertisement(latest, None)
+
+    def _advertisement(self, service_info: Any, change: Any) -> None:
+        if not self.advertisement_enabled:
+            return
+        parsed = find_int33_advertisement(getattr(service_info, "manufacturer_data", None) or {}, self.address)
+        if parsed is None:
+            return
+        now = int(time.time())
+        probe = parsed["probes"][0]["probe"]
+        self.data["ble_advertisement_last_epoch_s"] = now
+        self.data["ble_advertisement_rssi"] = getattr(service_info, "rssi", None)
+        self.data["ble_advertisement_count"] = self.data.get("ble_advertisement_count", 0) + 1
+        self.data["last_raw_hex"] = parsed["redacted_hex"]
+        self.data[f"probe_{probe}_advertisement_hex"] = parsed["redacted_hex"]
+        self.data[f"probe_{probe}_last_update_epoch_s"] = now
+        self._apply_frame(
+            {"name": "multisensor_current_temp_candidate", "transport": "ble_advertisement_int33", **parsed}, live_allowed=True
+        )
+        self._refresh_transport_state(notify=False)
+        self._notify_listeners()
+
+    def _advertisement_unavailable(self, service_info: Any) -> None:
+        """HA stopped hearing the station: clear readings rather than keep stale ones."""
+        for probe_layout in self.profile.probe_layout:
+            for channel in probe_layout.live_temperature_channels:
+                self.data[f"probe_{probe_layout.index}_{channel.data_key}_f_tenths"] = None
+            self.data[f"probe_{probe_layout.index}_internal_f_tenths"] = None
+        self.data["ble_advertisement_last_epoch_s"] = None
+        self._refresh_transport_state(notify=False)
+        self._notify_listeners()
+
+    def _advertisement_fresh(self) -> bool:
+        last = self.data.get("ble_advertisement_last_epoch_s")
+        return last is not None and int(time.time()) - int(last) <= BLE_ADVERTISEMENT_FRESH_SECONDS
 
     @property
     def lan_enabled(self) -> bool:
@@ -1696,6 +1759,7 @@ class Int14Runtime:
             "local_lan_configured": self.lan_config is not None,
             "direct_cloud_history_enabled": self.cloud_history_config is not None,
             "ble_connected": bool(self.data.get("ble_connected")),
+            "ble_advertisement_enabled": self.advertisement_enabled,
             "battery_data_stale": battery_data_stale,
             "battery_age_seconds": battery_age,
         }
@@ -1722,6 +1786,8 @@ class Int14Runtime:
             return "wifi_lan_available"
         if ble_connected:
             return "ble"
+        if self.advertisement_enabled and self._advertisement_fresh():
+            return "ble_advertisement"
         wifi_online = bool(self.data.get("wifi_state"))
         if self.transport_mode == TRANSPORT_MODE_BLE_ONLY:
             return "ble_waiting"

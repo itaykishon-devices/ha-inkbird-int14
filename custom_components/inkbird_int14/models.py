@@ -87,6 +87,7 @@ class InkbirdIntModelProfile:
     allows_authenticated_ble_diagnostics: bool = False
     continuous_gatt_polling: bool = False
     supports_protocol_state: bool = True
+    supports_ble_advertisement: bool = False
 
     @property
     def is_tested(self) -> bool:
@@ -110,7 +111,7 @@ class InkbirdIntModelProfile:
 
     @property
     def has_live_runtime_data(self) -> bool:
-        return self.supports_ble_snapshot or self.supports_lan or self.supports_cloud_history
+        return self.supports_ble_snapshot or self.supports_ble_advertisement or self.supports_lan or self.supports_cloud_history
 
     @property
     def supports_ble_diagnostics(self) -> bool:
@@ -168,8 +169,14 @@ def _expected_multi_sensor_layout(probe_count: int, sensor_count: int = 4) -> tu
     return tuple(ProbeLayout(index=index, channels=channels) for index in range(1, probe_count + 1))
 
 
-def _expected_int33_layout() -> tuple[ProbeLayout, ...]:
-    long_probe_channels = _expected_multi_sensor_probe(4)
+def _int33_layout() -> tuple[ProbeLayout, ...]:
+    """Two long probes decoded from advertisements; the mini probe is expected only.
+
+    The station broadcasts one long-probe block per advertisement. The white mini
+    probe has not appeared in any captured advertisement, so its three expected
+    food channels stay unmapped until a capture shows where it is reported.
+    """
+    long_probe_channels = _mapped_multi_sensor_probe(4)
     mini_probe_channels = tuple(TemperatureChannel(f"food_{index}", f"Food {index}") for index in range(1, 4))
     return (
         ProbeLayout(index=1, label="Probe 1 long", channels=long_probe_channels),
@@ -389,15 +396,22 @@ MODEL_PROFILES: dict[str, InkbirdIntModelProfile] = {
         display_name="Inkbird INT-33-BW",
         app_model="INT-33-BW",
         product_id="zvjymfsg50n92qr5",
-        probe_layout=_expected_int33_layout(),
+        probe_layout=_int33_layout(),
         asset_family="int33bw",
         ble_auth_mode=AUTH_MODE_SCAN_ONLY,
         supports_ble_snapshot=False,
         supports_lan=False,
         supports_cloud_history=False,
         write_support="not_supported",
-        support_status="cataloged",
-        notes="Wi-Fi/BLE three-probe family expected to expose two long probes and one mini probe; live frame and DP maps are not implemented here yet.",
+        support_status="experimental",
+        notes=(
+            "Passive BLE advertisements carry one long-probe block at a time: Internal, Food 1-4 and Ambient. "
+            "The mini probe has not been seen in advertisements; GATT, LAN, cloud and writes are not implemented."
+        ),
+        supports_base_temperature=False,
+        allows_ble_diagnostics=True,
+        supports_protocol_state=False,
+        supports_ble_advertisement=True,
     ),
 }
 
