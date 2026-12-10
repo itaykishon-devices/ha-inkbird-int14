@@ -61,7 +61,7 @@ Cataloged profiles are selectable only so owners can report the exact model and 
 
 ## INT-33-BW Experimental BLE Advertisements
 
-The INT-33-BW station broadcasts probe temperatures in its BLE advertisements, so this profile reads them passively: Home Assistant never connects, and the station's single connection stays free. A GATT connection to the station timed out on the first hardware test, with a strong signal and free adapter slots, so no connected path is enabled.
+The INT-33-BW station broadcasts probe temperatures in its BLE advertisements, so this profile reads them without connecting, and the station's single connection stays free. A GATT connection to the station timed out on the first hardware test, with a strong signal and free adapter slots, so no connected path is enabled.
 
 Each advertisement carries one probe. Home Assistant keys the manufacturer data by its first two bytes as if they were a company ID; they are part of Inkbird's own payload, so the integration matches the remaining 24 bytes by content instead:
 
@@ -77,7 +77,9 @@ The first hardware captures confirmed the slot numbering against the station's d
 
 Station temperature, batteries, alarms, LAN, cloud and writes are not implemented. When Home Assistant stops hearing the station, the readings become unavailable rather than keep their last values.
 
-Select `INT-33-BW` with `BLE only` or `Auto`. Advertisements arrive roughly every 30 seconds and rotate between probes, so each probe updates every one to two minutes.
+Select `INT-33-BW` with `BLE only` or `Auto`.
+
+The advertisement carries only flags, the name and a service UUID. The 29-byte manufacturer data with the temperatures is the **scan response**, so it reaches Home Assistant only through active scanning, and this profile registers its callback as active. The station advertises about every 0.84 seconds and rotates probes from one packet to the next, so a scanner that requests every scan response sees each probe every few seconds. A local adapter that caches scan responses delivers far fewer: one adapter in testing passed on one every ~26 seconds, so each probe updated every 75-80 seconds. An ESPHome Bluetooth proxy near the station with active scanning avoids that.
 
 ## INT-11S-B Experimental BLE
 

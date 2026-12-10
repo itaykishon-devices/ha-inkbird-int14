@@ -347,7 +347,11 @@ class Int14Runtime:
         return self.profile.supports_ble_advertisement and self.transport_mode in {TRANSPORT_MODE_AUTO, TRANSPORT_MODE_BLE_ONLY}
 
     def _start_advertisement_listener(self) -> None:
-        """Listen for this station's advertisements; no connection is opened."""
+        """Listen for this station's advertisements; no connection is opened.
+
+        The temperatures travel in the scan response, which a scanner only
+        receives by asking for it, so the callback needs active scanning.
+        """
         from homeassistant.components import bluetooth
 
         self._advertisement_unsubs = [
@@ -355,7 +359,7 @@ class Int14Runtime:
                 self.hass,
                 self._advertisement,
                 bluetooth.BluetoothCallbackMatcher(address=self.address, connectable=False),
-                bluetooth.BluetoothScanningMode.PASSIVE,
+                bluetooth.BluetoothScanningMode.ACTIVE,
             ),
             bluetooth.async_track_unavailable(self.hass, self._advertisement_unavailable, self.address, connectable=False),
         ]

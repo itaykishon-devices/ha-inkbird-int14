@@ -1,4 +1,4 @@
-"""INT-33-BW passive advertisement decoding and runtime handling.
+"""INT-33-BW advertisement decoding and runtime handling.
 
 Payloads are real captures from an INT-33-BW station, as Home Assistant stores
 them (the first two manufacturer-data bytes are its company-ID key). Only the
@@ -158,12 +158,12 @@ def _info(payload, rssi=-56):
     return SimpleNamespace(manufacturer_data={COMPANY_ID: payload}, rssi=rssi)
 
 
-def test_listener_is_passive_and_scoped_to_the_station(monkeypatch) -> None:
+def test_listener_scans_actively_and_only_for_the_station(monkeypatch) -> None:
     runtime, registered, _ = _runtime(monkeypatch)
     runtime._start_advertisement_listener()
     _, matcher, mode = registered["advertisement"]
     assert matcher == {"address": ADDRESS, "connectable": False}
-    assert mode == "passive"
+    assert mode == "active"  # The temperatures are in the scan response.
     assert registered["unavailable"][1:] == (ADDRESS, False)
     assert runtime.ble_enabled is False  # No GATT connection loop for this profile.
 
