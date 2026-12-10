@@ -214,16 +214,19 @@ def test_cataloged_ble_diagnostics_do_not_enable_live_support() -> None:
     assert profile.write_support == "not_supported"
 
 
-def test_int33_reads_all_probes_from_advertisements_only() -> None:
-    profile = _load_models_module().model_profile("int33_bw")
+def test_int33_reads_gatt_without_auth_and_advertisements() -> None:
+    models = _load_models_module()
+    profile = models.model_profile("int33_bw")
     assert profile.support_status == "experimental"
     assert profile.supports_ble_advertisement is True
     assert profile.has_live_runtime_data is True
-    assert profile.supports_ble_snapshot is False
+    assert profile.supports_ble_snapshot is True
+    assert profile.ble_auth_mode == models.AUTH_MODE_GATT_POLL
+    assert profile.continuous_gatt_polling is True
     assert profile.supports_lan is False
     assert profile.supports_cloud_history is False
     assert profile.write_support == "not_supported"
-    assert profile.supports_base_temperature is False
+    assert profile.supports_base_temperature is True
     assert profile.supports_protocol_state is False
     assert profile.supports_ble_diagnostics is True
     assert [[channel.key for channel in probe.live_temperature_channels] for probe in profile.probe_layout] == [

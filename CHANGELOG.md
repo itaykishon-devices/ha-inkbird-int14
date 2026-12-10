@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased - INT-33-BW BLE advertisements
+## Unreleased - INT-33-BW BLE
+
+- INT-33-BW reads over GATT, without authentication: one 37-byte `FF01`
+  value carries all three probes and the station temperature, and `2A19`
+  the station and probe batteries. The profile keeps a connection open,
+  polls both and takes `FF01` notifications, and sends no Inkbird commands.
+  Station temperature and batteries are now exposed. Advertisements still
+  fill in while no connection is open, and readings are kept, not cleared,
+  while a connection is open and the station stops advertising.
 
 - INT-33-BW moves from cataloged to experimental, read-only. The station
   broadcasts one long-probe block per BLE advertisement, in the same 13-byte
@@ -15,8 +23,7 @@
   active scanning. How often they arrive depends on the scanner: the station
   advertises about every 0.84 seconds, but an adapter that caches scan
   responses may pass on one every half minute.
-- Station temperature, batteries, alarms, LAN, cloud and writes are not
-  implemented for this model.
+- Alarms, LAN, cloud and writes are not implemented for this model.
 - Cook Control recognises all three INT-33-BW probes as read-only multi-point
   probes, with the published food and ambient limits.
 

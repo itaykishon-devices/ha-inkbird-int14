@@ -20,7 +20,7 @@ Modern Inkbird probes are not always one probe equals one temperature. Some prob
 | `int11p_b` | `INT-11P-B` | 1 | 2 | 0 | no | no | no | cataloged |
 | `int11s_b` | `INT-11S-B` | 1 | 5 | 5 | yes | no | no | experimental, read-only |
 | `int31_bw` | `INT-31-BW` | 1 | 5 | 0 | no | no | no | cataloged |
-| `int33_bw` | `INT-33-BW` | 3 | 13 | 13 | no | no | no | experimental, read-only |
+| `int33_bw` | `INT-33-BW` | 3 | 13 | 13 | GATT reads and advertisements | no | no | experimental, read-only |
 
 ## Expected Layouts
 
@@ -59,9 +59,30 @@ Cataloged profiles are selectable only so owners can report the exact model and 
 
 `INT-31-BW` remains in this state pending hardware captures.
 
-## INT-33-BW Experimental BLE Advertisements
+## INT-33-BW Experimental BLE
 
-The INT-33-BW station broadcasts probe temperatures in its BLE advertisements, so this profile reads them without connecting, and the station's single connection stays free. A GATT connection to the station timed out on the first hardware test, with a strong signal and free adapter slots, so no connected path is enabled.
+The INT-33-BW reports its probes two ways, and this profile uses both: a GATT connection that reads all three probes at once, and BLE advertisements that carry one probe each and need no connection.
+
+### GATT
+
+A connection needs no pairing or authentication to read. The station's Bluetooth icon flashes while a client is connected. `FF01` (read, notify) holds 37 bytes:
+
+| Bytes | Meaning |
+| --- | --- |
+| 0-12 | black probe 1: the 13-byte INT-14S-BW block. Internal, Food 1-4 in Fahrenheit hundredths, Ambient in Fahrenheit tenths, one status byte |
+| 13-25 | black probe 2, same layout |
+| 26-34 | white mini, probe 3: Internal and Food 1-3 in Fahrenheit hundredths, one status byte. No Food 4 or Ambient slot |
+| 35-36 | station temperature in Fahrenheit tenths |
+
+The status bytes read `0x1b` and `0x1c` in the first capture, not the `0x64` seen in advertisements. Their meaning is unknown and they are not exposed. `2A19` (read, notify) holds four battery percentages, station first, then probes 1-3, decoded as on INT-12E-BW. The first capture read 99, 100, 100, 100; the order is not yet confirmed against the display.
+
+The profile keeps a connection open, polls `FF01` and `2A19` and takes `FF01` notifications as they arrive, and reconnects after a dropped session. It sends no Inkbird commands. Other characteristics in the `FF00` service, including a 512-byte `FF04` value that looks like a temperature history, are not decoded.
+
+The first connection attempts, through a Bluetooth adapter passed through to the Home Assistant VM, timed out without the station's icon reacting. Through an ESPHome Bluetooth proxy next to the station, with active connections enabled, the connection succeeded.
+
+### Advertisements
+
+While no connection is open, the station broadcasts its probes in BLE advertisements, and the profile applies them as they arrive.
 
 Each advertisement carries one probe. Home Assistant keys the manufacturer data by its first two bytes as if they were a company ID; they are part of Inkbird's own payload, so the integration matches the remaining 24 bytes by content instead:
 
@@ -75,11 +96,11 @@ Each advertisement carries one probe. Home Assistant keys the manufacturer data 
 
 The first hardware captures confirmed the slot numbering against the station's display by warming each probe in turn, and Internal equalled the coldest food point in every block, as on INT-14S-BW. A probe charging in the station kept broadcasting its last values unchanged. The status byte read 100 in every capture and may be a battery level; it is not exposed.
 
-Station temperature, batteries, alarms, LAN, cloud and writes are not implemented. When Home Assistant stops hearing the station, the readings become unavailable rather than keep their last values.
+Advertisements carry no station temperature or batteries; those come from GATT. Alarms, LAN, cloud and writes are not implemented. When Home Assistant stops hearing the station and no connection is open, the readings become unavailable rather than keep their last values.
 
 Select `INT-33-BW` with `BLE only` or `Auto`.
 
-The advertisement carries only flags, the name and a service UUID. The 29-byte manufacturer data with the temperatures is the **scan response**, so it reaches Home Assistant only through active scanning, and this profile registers its callback as active. The station advertises about every 0.84 seconds and rotates probes from one packet to the next, so a scanner that requests every scan response sees each probe every few seconds. A local adapter that caches scan responses delivers far fewer: one adapter in testing passed on one every ~26 seconds, so each probe updated every 75-80 seconds. An ESPHome Bluetooth proxy near the station with active scanning avoids that.
+The advertisement carries only flags, the name and a service UUID. The 29-byte manufacturer data with the temperatures is the **scan response**, so it reaches Home Assistant only through active scanning, and this profile registers its callback as active. The station advertises about every 0.84 seconds and rotates probes from one packet to the next, so a scanner that requests every scan response sees each probe every few seconds. In practice far fewer arrive. A local adapter passed on one every ~26 seconds, so each probe updated every 75-80 seconds. An ESPHome proxy next to the station did no better: it detected the station every few seconds but rarely received the scan response, and listening continuously instead of the default 30 ms in every 320 ms made it worse. That is why the connected path exists. An ESPHome proxy is only used for advertisements once its Bluetooth entry in Home Assistant is set to active scanning; on automatic it ran passively and delivered no temperatures.
 
 ## INT-11S-B Experimental BLE
 

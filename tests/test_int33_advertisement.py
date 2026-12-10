@@ -32,6 +32,11 @@ PROBE_1_HELD = _HEADER + bytes.fromhex("01" + "b21fe01fb21fde1f1721" + "0c03" + 
 # White mini, broadcast in slot 4: three food points, Food 4 and Ambient absent.
 MINI_SLOT_4 = _HEADER + bytes.fromhex("04" + "a01ebd1eb01ea01efe7f" + "fe7f" + "64" + "3854")
 
+# FF01 read over GATT: both long probes, the mini, then the station temperature (82.1 °F).
+GATT_FF01 = bytes.fromhex("be1ec91ee01ed71ebe1e2c031b821e891e821e9b1e851e0d031be81efa1ef41ee81e1c3503")
+# 2A19 read over GATT: station, then probes 1-3.
+GATT_2A19 = bytes.fromhex("63646464")
+
 
 def _protocol():
     spec = importlib.util.spec_from_file_location("int33_protocol", COMPONENT / "protocol.py")
@@ -165,7 +170,7 @@ def test_listener_scans_actively_and_only_for_the_station(monkeypatch) -> None:
     assert matcher == {"address": ADDRESS, "connectable": False}
     assert mode == "active"  # The temperatures are in the scan response.
     assert registered["unavailable"][1:] == (ADDRESS, False)
-    assert runtime.ble_enabled is False  # No GATT connection loop for this profile.
+    assert runtime.ble_enabled is True  # The GATT loop runs alongside the listener.
 
 
 def test_advertisements_fill_each_probe_and_set_the_transport(monkeypatch) -> None:
@@ -232,3 +237,66 @@ def test_stop_unsubscribes_both_callbacks(monkeypatch) -> None:
     asyncio.run(runtime.stop())
     registered["unsub_advertisement"].assert_called_once_with()
     registered["unsub_unavailable"].assert_called_once_with()
+
+
+def test_gatt_live_value_decodes_all_probes_and_the_station() -> None:
+    parsed = _protocol().parse_int33_live_payload(GATT_FF01)
+    probe_1, probe_2, mini = parsed["probes"]
+    assert probe_1["internal_f_hundredths"] == 7870
+    assert probe_1["food_f_hundredths"] == [7881, 7904, 7895, 7870]
+    assert probe_1["ambient_f_tenths"] == 812
+    assert probe_2["food_f_hundredths"] == [7817, 7810, 7835, 7813]
+    assert probe_2["ambient_f_tenths"] == 781
+    assert mini["probe"] == 3
+    assert mini["food_f_hundredths"] == [7930, 7924, 7912, None]
+    assert mini["ambient_f_tenths"] is None
+    assert [probe["status"] for probe in parsed["probes"]] == [0x1B, 0x1B, 0x1C]
+    for probe in parsed["probes"]:
+        present = [value for value in probe["food_f_hundredths"] if value is not None]
+        assert probe["internal_f_hundredths"] == min(present)
+    assert parsed["base_temp_f_tenths"] == 821
+    assert _protocol().parse_int33_live_payload(GATT_FF01[:-1]) is None
+
+
+def test_gatt_notifications_set_probes_station_and_batteries(monkeypatch) -> None:
+    runtime, _, _ = _runtime(monkeypatch)
+    runtime._notification("0000ff01-0000-1000-8000-00805f9b34fb", bytearray(GATT_FF01))
+    runtime._notification("00002a19-0000-1000-8000-00805f9b34fb", bytearray(GATT_2A19))
+    data = runtime.data
+    assert [data[f"probe_1_food_{index}_f_tenths"] for index in range(1, 5)] == [788, 790, 790, 787]
+    assert [data[f"probe_3_food_{index}_f_tenths"] for index in range(1, 4)] == [793, 792, 791]
+    assert data["probe_2_ambient_f_tenths"] == 781
+    assert data["base_temp_f_tenths"] == 821
+    assert data["last_transport"] == "raw_2a19_int33"
+    assert data["base_power"] == 99
+    assert [data[f"probe_{index}_battery"] for index in range(1, 4)] == [100, 100, 100]
+
+
+def test_auth_shaped_data_never_triggers_a_write(monkeypatch) -> None:
+    runtime, _, _ = _runtime(monkeypatch)
+    # hass is a bare namespace: scheduling an auth response would raise.
+    runtime._notification("0000ff01-0000-1000-8000-00805f9b34fb", bytearray(bytes.fromhex("07fb") + GATT_FF01[2:]))
+    runtime._notification("0000ff03-0000-1000-8000-00805f9b34fb", bytearray(bytes.fromhex("02fc00")))
+    assert "ble_auth_ok" not in runtime.data
+
+
+def test_advertisements_keep_the_gatt_station_temperature(monkeypatch) -> None:
+    runtime, registered, _ = _runtime(monkeypatch)
+    runtime._start_advertisement_listener()
+    runtime._notification("0000ff01-0000-1000-8000-00805f9b34fb", bytearray(GATT_FF01))
+    registered["advertisement"][0](_info(PROBE_1_HELD), None)
+    assert runtime.data["base_temp_f_tenths"] == 821
+    assert runtime.data["probe_1_food_1_f_tenths"] == 816
+
+
+def test_readings_survive_lost_advertisements_while_connected(monkeypatch) -> None:
+    runtime, registered, _ = _runtime(monkeypatch)
+    runtime._start_advertisement_listener()
+    runtime._notification("0000ff01-0000-1000-8000-00805f9b34fb", bytearray(GATT_FF01))
+    lost = registered["unavailable"][0]
+    runtime.data["ble_connected"] = True
+    lost(None)
+    assert runtime.data["probe_1_food_1_f_tenths"] == 788
+    runtime.data["ble_connected"] = False
+    lost(None)
+    assert runtime.data["probe_1_food_1_f_tenths"] is None

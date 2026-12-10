@@ -396,18 +396,19 @@ MODEL_PROFILES: dict[str, InkbirdIntModelProfile] = {
         product_id="zvjymfsg50n92qr5",
         probe_layout=_int33_layout(),
         asset_family="int33bw",
-        ble_auth_mode=AUTH_MODE_SCAN_ONLY,
-        supports_ble_snapshot=False,
+        ble_auth_mode=AUTH_MODE_GATT_POLL,
+        supports_ble_snapshot=True,
         supports_lan=False,
         supports_cloud_history=False,
         write_support="not_supported",
         support_status="experimental",
         notes=(
-            "Passive BLE advertisements carry one probe block at a time: Food 1-4 and Ambient for the long probes, "
-            "Food 1-3 for the mini. GATT, LAN, cloud and writes are not implemented."
+            "Read-only GATT without authentication: FF01 carries all three probes and the station temperature in "
+            "37 bytes, notified and polled, and 2A19 the station and probe batteries. Advertisements carry one probe "
+            "block at a time and fill in while no connection is open. LAN, cloud and writes are not implemented."
         ),
-        supports_base_temperature=False,
         allows_ble_diagnostics=True,
+        continuous_gatt_polling=True,
         supports_protocol_state=False,
         supports_ble_advertisement=True,
     ),

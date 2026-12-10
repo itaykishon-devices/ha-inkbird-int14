@@ -567,6 +567,61 @@ def find_int33_advertisement(manufacturer_data: Mapping[int, bytes], address: st
     return None
 
 
+INT33_LIVE_LENGTH = 37
+# FF01 carries every probe in station order: two long probes, then the mini.
+INT33_LIVE_BLOCK_FOOD_COUNTS = (4, 4, 3)
+
+
+def parse_int33_live_payload(raw: bytes) -> dict[str, Any] | None:
+    """Decode the INT-33-BW FF01 value: all three probes and the station temperature.
+
+    37 bytes, read or notified over GATT with no authentication:
+
+    - 0-12 and 13-25: a long probe block, as in INT-14S-BW FF01: Internal,
+      Food 1-4 in Fahrenheit hundredths, Ambient in Fahrenheit tenths, one
+      status byte;
+    - 26-34: the mini probe block: Internal and Food 1-3 in Fahrenheit
+      hundredths, one status byte. It has no Food 4 or Ambient slot here,
+      unlike its advertisement, which pads them with the absent sentinel;
+    - 35-36: station temperature in Fahrenheit tenths.
+
+    Internal is the lowest food reading in every capture. The status bytes read
+    0x1b and 0x1c, not the 0x64 seen in advertisements; their meaning is unknown.
+    """
+    if len(raw) != INT33_LIVE_LENGTH:
+        return None
+    probes = []
+    offset = 0
+    for probe_index, food_count in enumerate(INT33_LIVE_BLOCK_FOOD_COUNTS, start=1):
+        slot_count = 1 + food_count + (1 if food_count == 4 else 0)
+        block = raw[offset : offset + slot_count * 2 + 1]
+        offset += len(block)
+        raw_values = [le_i16(block[index : index + 2]) for index in range(0, slot_count * 2, 2)]
+        available = [None if abs(value) in SENTINELS else value for value in raw_values]
+        internal = available[0]
+        food = available[1 : 1 + food_count] + [None] * (4 - food_count)
+        ambient = available[5] if food_count == 4 else None
+        probes.append(
+            {
+                "probe": probe_index,
+                "raw_values": raw_values,
+                "internal_f_hundredths": internal,
+                "internal_f_tenths": None if internal is None else half_up_int(internal / 10),
+                "food_f_hundredths": food,
+                "food_f_tenths": [None if value is None else half_up_int(value / 10) for value in food],
+                "ambient_f_tenths": ambient,
+                "status": block[-1],
+            }
+        )
+    base_temp = le_i16(raw[offset : offset + 2])
+    return {
+        "probes": probes,
+        "raw_hex": raw.hex(),
+        "base_temp_raw": base_temp,
+        "base_temp_f_tenths": None if abs(base_temp) in SENTINELS or base_temp >= 1310 else base_temp,
+    }
+
+
 def crc8_atm(raw: bytes) -> int:
     """Return CRC-8/ATM (poly 0x07, init 0x00) used by INT-14S LAN DP109."""
     crc = 0

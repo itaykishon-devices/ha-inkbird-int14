@@ -36,6 +36,7 @@ from .models import (
     MODEL_INT12_BW,
     MODEL_INT12E_BW,
     MODEL_INT14S_BW,
+    MODEL_INT33_BW,
     InkbirdIntModelProfile,
     model_profile,
 )
@@ -66,6 +67,7 @@ from .protocol import (
     parse_int12_ble_notification,
     parse_int14s_lan_dps,
     parse_int14s_lan_target_dp_value,
+    parse_int33_live_payload,
     parse_multisensor_temperature_payload,
     parse_notification,
     target_mode_after_threshold_write,
@@ -388,7 +390,13 @@ class Int14Runtime:
         self._notify_listeners()
 
     def _advertisement_unavailable(self, service_info: Any) -> None:
-        """HA stopped hearing the station: clear readings rather than keep stale ones."""
+        """HA stopped hearing the station: clear readings rather than keep stale ones.
+
+        A station with an open GATT connection may stop advertising, and its
+        readings are then current, so they are kept.
+        """
+        if self.data.get("ble_connected"):
+            return
         for probe_layout in self.profile.probe_layout:
             for channel in probe_layout.live_temperature_channels:
                 self.data[f"probe_{probe_layout.index}_{channel.data_key}_f_tenths"] = None
@@ -1479,21 +1487,22 @@ class Int14Runtime:
             if len(notifications) < BLE_DIAGNOSTIC_MAX_NOTIFICATIONS:
                 notifications.append(self._ble_diagnostic_value(sender_text, raw))
                 self.data["ble_write_validation_notification_count"] = len(notifications)
-        if self.profile.key != MODEL_INT11S_B and (challenge := auth_challenge_from_frame(raw)):
+        uses_auth_frames = self.profile.key not in {MODEL_INT11S_B, MODEL_INT33_BW}
+        if uses_auth_frames and (challenge := auth_challenge_from_frame(raw)):
             response = build_auth_response(challenge)
             self.data["last_ble_auth_challenge_epoch_s"] = int(time.time())
             self.data["last_ble_auth_challenge_len"] = len(challenge)
             self.data["last_ble_auth_response_len"] = len(response)
             self._auth_challenge_event.set()
             self.hass.async_create_task(self._send_auth_response(response))
-        if self.profile.key != MODEL_INT11S_B and (ok := auth_ack_ok(raw)) is not None:
+        if uses_auth_frames and (ok := auth_ack_ok(raw)) is not None:
             self.data["ble_auth_ok"] = ok
             self.data["last_ble_auth_ack_epoch_s"] = int(time.time())
             self.data["last_ble_auth_ack_hex"] = raw.hex()
             if ok:
                 self.data["last_ble_auth_error"] = None
             self._auth_ack_event.set()
-        if self.profile.key == MODEL_INT11S_B:
+        if self.profile.key in {MODEL_INT11S_B, MODEL_INT33_BW}:
             parsed = {"raw_hex": raw.hex(), "frames": []}
         elif self.profile.key == MODEL_INT12_BW:
             parsed = parse_int12_ble_notification(raw, sender_text)
@@ -1527,6 +1536,14 @@ class Int14Runtime:
                         **battery,
                     }
                 )
+        elif self.profile.key == MODEL_INT33_BW and "ff01" in sender_text:
+            current = parse_int33_live_payload(raw)
+            if current:
+                parsed["frames"].append({"name": "multisensor_current_temp_candidate", "transport": "raw_ff01_int33", **current})
+        elif self.profile.key == MODEL_INT33_BW and "2a19" in sender_text:
+            battery = parse_battery_payload(raw, self.profile.physical_probe_count)
+            if battery:
+                parsed["frames"].append({"name": "battery_candidate", "transport": "raw_2a19_int33", "raw_hex": raw.hex(), **battery})
         elif self.profile.key == MODEL_INT11I_B and "ff01" in sender_text:
             current = parse_int11i_temperature_payload(raw)
             if current:
@@ -1557,7 +1574,9 @@ class Int14Runtime:
             self.data["last_transport"] = frame.get("transport")
             if not live_allowed:
                 return
-            self.data["base_temp_f_tenths"] = frame.get("base_temp_f_tenths")
+            # An advertisement carries no station temperature: keep the last GATT value.
+            if frame.get("base_temp_raw") is not None or "base_temp_f_tenths" not in self.data:
+                self.data["base_temp_f_tenths"] = frame.get("base_temp_f_tenths")
             for probe in frame["probes"]:
                 idx = probe["probe"]
                 if idx > self.probe_count:
