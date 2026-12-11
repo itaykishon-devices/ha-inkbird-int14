@@ -47,6 +47,9 @@ TO_REDACT = {
 RUNTIME_DIAGNOSTIC_KEYS = {
     "active_transport",
     "base_temp_f_tenths",
+    "ble_auth_ok",
+    "last_ble_auth_error",
+    "last_ble_auth_ack_epoch_s",
     "ble_advertisement_count",
     "ble_advertisement_enabled",
     "ble_advertisement_last_epoch_s",

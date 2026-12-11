@@ -15,6 +15,10 @@
   reconnects after one second instead of five, and `BLE Connected` stays on
   through the reconnect: it turns off only when no new connection opens
   within 30 seconds, or at once when a connection attempt fails.
+- INT-33-BW logs in on every connection with the INT-14S-BW challenge and
+  response. The station closes a connection that has not logged in after about
+  30 seconds and kept a logged-in one open; a failed login leaves reading as it
+  was. `BLE Auth OK` and the last login error are in the diagnostics.
 - INT-33-BW gets `Capture Authenticated BLE Diagnostics`, limited to the
   login: it sends the `01fb` challenge request and the computed response, no
   snapshot queries or settings, and holds the connection 45 seconds to show

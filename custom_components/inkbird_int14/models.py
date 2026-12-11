@@ -87,6 +87,8 @@ class InkbirdIntModelProfile:
     allows_authenticated_ble_diagnostics: bool = False
     # Authenticated diagnostic sends only the challenge and its response, no snapshot queries.
     authenticated_ble_diagnostic_auth_only: bool = False
+    # Log in with the INT-14S-BW challenge/response on every connect, even though reads need no login.
+    ble_login_on_connect: bool = False
     # Minimum seconds, from connecting, that a diagnostic holds its connection; 0 keeps the usual capture.
     ble_diagnostic_hold_seconds: int = 0
     continuous_gatt_polling: bool = False
@@ -419,8 +421,9 @@ MODEL_PROFILES: dict[str, InkbirdIntModelProfile] = {
             "and advertisements fill in meanwhile. LAN, cloud and writes are not implemented."
         ),
         allows_ble_diagnostics=True,
-        # Test whether the station accepts the INT-14S-BW login, and whether a
-        # logged-in connection outlives the 32 s limit.
+        # The station accepts the INT-14S-BW login, and closes a connection
+        # that has not logged in after about 30 s; a logged-in one stays open.
+        ble_login_on_connect=True,
         allows_authenticated_ble_diagnostics=True,
         authenticated_ble_diagnostic_auth_only=True,
         ble_diagnostic_hold_seconds=45,

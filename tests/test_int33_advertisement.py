@@ -505,3 +505,87 @@ def test_other_profiles_keep_their_snapshot_queries(monkeypatch) -> None:
     asyncio.run(int14s._run_authenticated_ble_diagnostic(object(), auth_challenge_event=challenge, auth_ack_event=ack))
     assert sent[0] == "auth_challenge_request"
     assert any(label.startswith("snapshot_query_") for label in sent)
+
+
+FF02 = SimpleNamespace(uuid="0000ff02-0000-1000-8000-00805f9b34fb")
+FF01 = SimpleNamespace(uuid="0000ff01-0000-1000-8000-00805f9b34fb")
+
+
+class _LoginStation:
+    """A client that answers the login the way the INT-33-BW did on hardware."""
+
+    def __init__(self, runtime, *, answers=True):
+        self.runtime = runtime
+        self.answers = answers
+        self.is_connected = True
+        self.writes = []
+
+    async def write_gatt_char(self, uuid, payload, response=True):
+        self.writes.append(bytes(payload).hex())
+        if not self.answers:
+            return
+        if bytes(payload) == bytes.fromhex("01fb"):
+            asyncio.get_running_loop().call_soon(self.runtime._notification, FF02, bytearray.fromhex("07fbe87d4ef04209"))
+        elif bytes(payload)[1:2] == b"\xfc":
+            asyncio.get_running_loop().call_soon(self.runtime._notification, FF02, bytearray.fromhex("02fc00"))
+
+
+def _login_runtime(monkeypatch):
+    runtime, _, _ = _runtime(monkeypatch)
+    runtime._listen.__globals__.update(runpy.run_path(str(COMPONENT / "auth.py")))
+    runtime.hass = SimpleNamespace(async_create_task=lambda coro: asyncio.ensure_future(coro))
+    return runtime
+
+
+def test_int33_logs_in_on_connect(monkeypatch) -> None:
+    runtime = _login_runtime(monkeypatch)
+    assert runtime.profile.ble_login_on_connect is True
+
+    async def scenario():
+        client = _LoginStation(runtime)
+        runtime._client = client
+        await runtime._request_auth(client)
+        await asyncio.sleep(0)
+        return client
+
+    client = asyncio.run(scenario())
+    assert client.writes[0] == "01fb"
+    assert len(client.writes) == 2 and client.writes[1][:4] == "08fc"
+    assert runtime.data["ble_auth_ok"] is True
+    assert runtime.data["last_ble_auth_error"] is None
+
+
+def test_int33_keeps_reading_when_the_login_gets_no_answer(monkeypatch) -> None:
+    runtime = _login_runtime(monkeypatch)
+    runtime._listen.__globals__["AUTH_TIMEOUT_SECONDS"] = 0.05
+
+    async def scenario():
+        client = _LoginStation(runtime, answers=False)
+        runtime._client = client
+        await runtime._request_auth(client)  # Must return, not raise.
+        return client
+
+    client = asyncio.run(scenario())
+    assert client.writes == ["01fb"]
+    assert runtime.data["ble_auth_ok"] is False
+    assert runtime.data["last_ble_auth_error"] == "auth_ack_timeout"
+
+
+def test_int33_ignores_login_prefixes_outside_ff02(monkeypatch) -> None:
+    runtime = _login_runtime(monkeypatch)
+    sent = []
+    runtime.hass = SimpleNamespace(async_create_task=lambda coro: sent.append(coro) or coro.close())
+    runtime._notification(FF01, bytearray(bytes.fromhex("07fb") + bytes(35)))
+    assert sent == []
+    assert "ble_auth_ok" not in runtime.data or runtime.data["ble_auth_ok"] is not True
+
+
+def test_other_gatt_poll_profiles_still_skip_the_login(monkeypatch) -> None:
+    runtime, _, _ = _runtime(monkeypatch)
+    namespace = runtime._listen.__globals__
+    int12e = namespace["Int14Runtime"](SimpleNamespace(), ADDRESS, "BLE only", model="int12e_bw")
+    assert int12e.profile.ble_auth_mode == namespace["AUTH_MODE_GATT_POLL"]
+    client = _LoginStation(int12e)
+    asyncio.run(int12e._request_auth(client))
+    assert client.writes == []
+    assert int12e.data["ble_auth_ok"] is True

@@ -662,7 +662,11 @@ class Int14Runtime:
                 "ble_debug_read_value_count": 0,
                 "ble_debug_notification_count": 0,
                 "ble_debug_application_commands_sent": 0,
-                "ble_debug_capture_mode": "authenticated_snapshot" if authenticated else "passive",
+                "ble_debug_capture_mode": (
+                    ("authenticated_login" if self.profile.authenticated_ble_diagnostic_auth_only else "authenticated_snapshot")
+                    if authenticated
+                    else "passive"
+                ),
                 "ble_debug_application_commands": [],
                 "ble_debug_command_errors": [],
                 "ble_debug_post_auth_read_values": [],
@@ -968,7 +972,7 @@ class Int14Runtime:
         await self._read_initial_values(client)
 
     async def _request_auth(self, client: BleakClient) -> None:
-        if self.profile.ble_auth_mode == AUTH_MODE_GATT_POLL:
+        if self.profile.ble_auth_mode == AUTH_MODE_GATT_POLL and not self.profile.ble_login_on_connect:
             self.data["ble_auth_ok"] = True
             self.data["last_ble_auth_error"] = None
             self._notify_listeners()
@@ -1546,7 +1550,10 @@ class Int14Runtime:
             if len(notifications) < BLE_DIAGNOSTIC_MAX_NOTIFICATIONS:
                 notifications.append(self._ble_diagnostic_value(sender_text, raw))
                 self.data["ble_write_validation_notification_count"] = len(notifications)
-        uses_auth_frames = self.profile.key not in {MODEL_INT11S_B, MODEL_INT33_BW}
+        uses_auth_frames = self.profile.key not in {MODEL_INT11S_B, MODEL_INT33_BW} or (
+            # Only FF02 carries login frames; FF01 readings could match their two-byte prefix.
+            self.profile.ble_login_on_connect and "ff02" in sender_text
+        )
         if uses_auth_frames and (challenge := auth_challenge_from_frame(raw)):
             response = build_auth_response(challenge)
             self.data["last_ble_auth_challenge_epoch_s"] = int(time.time())
