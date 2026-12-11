@@ -86,6 +86,10 @@ class InkbirdIntModelProfile:
     allows_ble_diagnostics: bool = False
     allows_authenticated_ble_diagnostics: bool = False
     continuous_gatt_polling: bool = False
+    # Pause before reconnecting after the station closes a connection; None keeps the runtime default.
+    gatt_reconnect_delay_seconds: int | None = None
+    # Seconds `ble_connected` stays on after a connection closes, covering the reconnect; 0 reports every drop.
+    ble_connected_grace_seconds: int = 0
     supports_protocol_state: bool = True
     supports_ble_advertisement: bool = False
 
@@ -405,11 +409,13 @@ MODEL_PROFILES: dict[str, InkbirdIntModelProfile] = {
         notes=(
             "Read-only GATT without authentication: FF01 carries all three probes and the station temperature in "
             "37 bytes, notified and polled over a connection held open, and 2A19 the station and probe batteries. "
-            "Advertisements carry one probe block at a time and fill in while no connection is open. LAN, cloud and "
-            "writes are not implemented."
+            "The station closes each connection after about 32 seconds; the profile reconnects after one second, "
+            "and advertisements fill in meanwhile. LAN, cloud and writes are not implemented."
         ),
         allows_ble_diagnostics=True,
         continuous_gatt_polling=True,
+        gatt_reconnect_delay_seconds=1,
+        ble_connected_grace_seconds=30,
         supports_protocol_state=False,
         supports_ble_advertisement=True,
     ),

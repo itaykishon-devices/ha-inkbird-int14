@@ -11,6 +11,10 @@
   while no connection is open. A station no scanner can see is not
   connected to, and when a connection ends with no current advertisements
   the readings become unavailable.
+- The INT-33-BW closes every connection after 32 seconds. The profile
+  reconnects after one second instead of five, and `BLE Connected` stays on
+  through the reconnect: it turns off only when no new connection opens
+  within 30 seconds, or at once when a connection attempt fails.
 - The BLE direct-read interval can now be set from 1 second, down from 5.
 - A BLE outage, on any model, now logs one warning when it starts, repeats
   at debug level, and an info line when the link recovers, instead of a

@@ -390,3 +390,65 @@ def test_an_outage_warns_once_and_logs_recovery(monkeypatch, caplog) -> None:
     assert "after 5 failed attempts" in records[-1].getMessage()
     assert runtime.data["ble_connected"] is False
     assert runtime.data["ble_consecutive_failures"] == 0
+
+
+def test_station_drop_reconnects_after_one_second(monkeypatch) -> None:
+    runtime, _, _ = _runtime(monkeypatch)
+    assert runtime._ble_reconnect_delay_seconds == 1
+
+
+def test_ble_connected_stays_on_through_a_quick_reconnect(monkeypatch) -> None:
+    runtime, _, _ = _runtime(monkeypatch)
+
+    async def scenario():
+        runtime._set_ble_connected(True)
+        runtime._set_ble_connected(False)
+        assert runtime.data["ble_connected"] is True
+        assert runtime.data["ble_connection_count"] == 1
+        assert runtime.data["ble_last_disconnected_epoch_s"] is not None
+        runtime._set_ble_connected(True)
+        assert runtime._ble_link_down_handle is None
+        assert runtime.data["ble_connected"] is True
+        assert runtime.data["ble_connection_count"] == 2
+
+    asyncio.run(scenario())
+
+
+def test_ble_connected_turns_off_when_no_reconnect_follows(monkeypatch) -> None:
+    runtime, _, _ = _runtime(monkeypatch)
+
+    async def scenario():
+        runtime._set_ble_connected(True)
+        runtime._set_ble_connected(False)
+        handle = runtime._ble_link_down_handle
+        assert handle is not None
+        handle.cancel()
+        runtime._ble_link_down()
+        assert runtime.data["ble_connected"] is False
+
+    asyncio.run(scenario())
+
+
+def test_failed_reconnect_ends_the_grace_period_at_once(monkeypatch) -> None:
+    runtime, _, _ = _runtime(monkeypatch)
+
+    async def scenario():
+        runtime._set_ble_connected(True)
+        runtime._set_ble_connected(False)
+        runtime._note_ble_failure(TimeoutError("timed out"))
+        assert runtime._ble_link_down_handle is None
+        assert runtime.data["ble_connected"] is False
+
+    asyncio.run(scenario())
+
+
+def test_stop_reports_disconnected_at_once(monkeypatch) -> None:
+    runtime, _, _ = _runtime(monkeypatch)
+
+    async def scenario():
+        runtime._set_ble_connected(True)
+        await runtime.stop()
+        assert runtime.data["ble_connected"] is False
+        assert runtime._ble_link_down_handle is None
+
+    asyncio.run(scenario())

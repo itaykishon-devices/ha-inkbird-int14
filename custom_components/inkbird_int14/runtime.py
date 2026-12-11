@@ -139,6 +139,8 @@ class Int14Runtime:
         self._auth_challenge_event = asyncio.Event()
         self._auth_ack_event = asyncio.Event()
         self._advertisement_unsubs: list[Callable[[], None]] = []
+        self._ble_session_open = False
+        self._ble_link_down_handle: asyncio.TimerHandle | None = None
         self._refresh_transport_state(notify=False)
 
     @property
@@ -225,7 +227,7 @@ class Int14Runtime:
         if self._client is not None and self._client.is_connected:
             await self._client.disconnect()
         self._client = None
-        self._set_ble_connected(False)
+        self._set_ble_connected(False, immediate=True)
 
     async def _run_cloud_history(self) -> None:
         config = self.cloud_history_config
@@ -1782,8 +1784,17 @@ class Int14Runtime:
         self.data["battery_report_suspect"] = base_suspect or probe_suspect
         self.data["battery_report_quality"] = quality
 
-    def _set_ble_connected(self, connected: bool) -> None:
-        if self.profile.key in CONNECTION_METRIC_MODELS and connected != bool(self.data.get("ble_connected")):
+    def _set_ble_connected(self, connected: bool, *, immediate: bool = False) -> None:
+        """Track the connection; `ble_connected` reports the link.
+
+        A station that closes every connection after half a minute would turn
+        `ble_connected` off for each reconnect. For a profile with a grace
+        period, a closed session turns it off only if no new session opens
+        within that period. A failed connect ends the grace period at once.
+        """
+        session_was_open = self._ble_session_open
+        self._ble_session_open = connected
+        if self.profile.key in CONNECTION_METRIC_MODELS and connected != session_was_open:
             now = int(time.time())
             if connected:
                 self.data["ble_connection_count"] = self.data.get("ble_connection_count", 0) + 1
@@ -1791,6 +1802,26 @@ class Int14Runtime:
             else:
                 self.data["ble_last_disconnected_epoch_s"] = now
                 self.data["ble_last_session_seconds"] = max(0, now - self.data.get("ble_last_connected_epoch_s", now))
+        if self._ble_link_down_handle is not None:
+            self._ble_link_down_handle.cancel()
+            self._ble_link_down_handle = None
+        grace = self.profile.ble_connected_grace_seconds
+        if not connected and session_was_open and grace and not immediate:
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                loop = None
+            if loop is not None:
+                self._ble_link_down_handle = loop.call_later(grace, self._ble_link_down)
+                return
+        self._apply_ble_connected(connected)
+
+    def _ble_link_down(self) -> None:
+        self._ble_link_down_handle = None
+        if not self._ble_session_open:
+            self._apply_ble_connected(False)
+
+    def _apply_ble_connected(self, connected: bool) -> None:
         was_connected = bool(self.data.get("ble_connected"))
         self.data["ble_connected"] = connected
         self._refresh_transport_state()
@@ -1837,6 +1868,8 @@ class Int14Runtime:
 
     @property
     def _ble_reconnect_delay_seconds(self) -> int:
+        if self.profile.gatt_reconnect_delay_seconds is not None:
+            return self.profile.gatt_reconnect_delay_seconds
         if self.profile.continuous_gatt_polling:
             return CONTINUOUS_GATT_RECONNECT_DELAY_SECONDS
         return RECONNECT_DELAY_SECONDS
