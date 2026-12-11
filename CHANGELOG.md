@@ -15,6 +15,10 @@
   reconnects after one second instead of five, and `BLE Connected` stays on
   through the reconnect: it turns off only when no new connection opens
   within 30 seconds, or at once when a connection attempt fails.
+- INT-33-BW probes are named by colour, `Probe B1`, `Probe B2` and `Probe W`,
+  in entity names and IDs. Existing `probe_1`/`probe_2`/`probe_3` entity IDs
+  are renamed on setup; unique IDs and history are kept. References to the old
+  IDs in automations or dashboards need updating.
 - INT-33-BW logs in on every connection with the INT-14S-BW challenge and
   response. The station closes a connection that has not logged in after about
   30 seconds and kept a logged-in one open; a failed login leaves reading as it

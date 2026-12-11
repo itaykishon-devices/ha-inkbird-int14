@@ -112,7 +112,7 @@ class Int14sTargetValidationNumber(Int14NumberBase):
         self.threshold = "high" if field.endswith("high") else "low"
         self.mode_data_suffix = "ambient_target_mode" if field.startswith("ambient") else "target_mode_code"
         self._attr_unique_id = f"{runtime.address}_probe_{probe}_{unique_suffix}"
-        self._attr_name = f"Validate LAN Write: Probe {probe} {label}"
+        self._attr_name = f"Validate LAN Write: {runtime.profile.probe_name(probe)} {label}"
 
     @property
     def available(self) -> bool:
@@ -173,7 +173,7 @@ class Int14TargetHighNumber(Int14NumberBase):
         super().__init__(runtime, base_name)
         self.probe = probe
         self._attr_unique_id = f"{runtime.address}_probe_{probe}_target_high_command"
-        self._attr_name = f"Probe {probe} Target High Command"
+        self._attr_name = f"{runtime.profile.probe_name(probe)} Target High Command"
 
     @property
     def native_value(self):
@@ -208,7 +208,7 @@ class Int14CalibrationNumber(Int14NumberBase):
         self.probe = probe
         self.channel = channel
         self._attr_unique_id = f"{runtime.address}_probe_{probe}_{channel}_calibration_command"
-        self._attr_name = f"Probe {probe} {channel.title()} Calibration Command"
+        self._attr_name = f"{runtime.profile.probe_name(probe)} {channel.title()} Calibration Command"
 
     @property
     def native_value(self):
@@ -232,7 +232,7 @@ class Int14PreAlarmNumber(Int14NumberBase):
         super().__init__(runtime, base_name)
         self.probe = probe
         self._attr_unique_id = f"{runtime.address}_probe_{probe}_advance_command"
-        self._attr_name = f"Probe {probe} Advance Command"
+        self._attr_name = f"{runtime.profile.probe_name(probe)} Advance Command"
 
     @property
     def native_value(self):

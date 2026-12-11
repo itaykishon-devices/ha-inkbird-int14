@@ -128,7 +128,7 @@ class Int14ProbeStateBinarySensor(Int14BinarySensorBase):
         super().__init__(runtime, base_name, description)
         self.probe = probe
         self._attr_unique_id = f"{runtime.address}_probe_{probe}_{description.key}"
-        self._attr_name = f"Probe {probe} {description.name}"
+        self._attr_name = f"{runtime.profile.probe_name(probe)} {description.name}"
 
     @property
     def is_on(self):

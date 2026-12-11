@@ -22,7 +22,7 @@ from .const import (
     DOMAIN,
     TRANSPORT_MODE_AUTO,
 )
-from .entity_cleanup import obsolete_profile_unique_ids
+from .entity_cleanup import obsolete_profile_unique_ids, probe_entity_id_renames
 from .lan import build_lan_config_from_sources
 from .protocol import (
     build_calibration_command,
@@ -477,6 +477,23 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         registry.async_remove(entity_entry.entity_id)
         removed_count += 1
     runtime.data["stale_entity_registry_entries_removed"] = removed_count
+    probe_names = {probe.index: probe.name for probe in runtime.profile.probe_layout if probe.name}
+    if probe_names:
+        renames = probe_entity_id_renames(
+            (
+                (entity_entry.entity_id, entity_entry.unique_id)
+                for entity_entry in er.async_entries_for_config_entry(registry, entry.entry_id)
+            ),
+            runtime.address,
+            probe_names,
+        )
+        for old_entity_id, new_entity_id in renames:
+            if registry.async_get(new_entity_id) is not None:
+                _LOGGER.warning("Not renaming %s: %s already exists", old_entity_id, new_entity_id)
+                continue
+            registry.async_update_entity(old_entity_id, new_entity_id=new_entity_id)
+        if renames:
+            _LOGGER.info("Renamed %s probe entity IDs to the profile's probe names", len(renames))
     if removed_count:
         _LOGGER.info(
             "Removed %s entity registry entries incompatible with profile %s",

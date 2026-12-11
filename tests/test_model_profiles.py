@@ -107,7 +107,15 @@ def test_int33_expected_layout_has_two_long_probes_and_one_mini_probe() -> None:
     models = _load_models_module()
     profile = models.model_profile("int33_bw")
     assert [probe.temperature_channel_count for probe in profile.probe_layout] == [5, 5, 3]
-    assert "Probe 3 mini" in profile.probe_layout_summary
+    assert "Probe W mini" in profile.probe_layout_summary
+    assert [profile.probe_name(index) for index in (1, 2, 3)] == ["Probe B1", "Probe B2", "Probe W"]
+
+
+def test_profiles_without_probe_names_keep_probe_numbers() -> None:
+    models = _load_models_module()
+    profile = models.model_profile("int14s_bw")
+    assert all(probe.name is None for probe in profile.probe_layout)
+    assert profile.probe_name(1) == "Probe 1"
 
 
 def test_transport_capabilities_are_not_overstated() -> None:

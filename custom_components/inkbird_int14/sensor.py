@@ -96,7 +96,7 @@ class Int14TempSensor(Int14SensorBase):
         entity_key = channel.live_entity_key
         self._attr_translation_key = f"probe_{probe}_{entity_key}_temperature"
         self._attr_unique_id = f"{runtime.address}_probe_{probe}_{entity_key}_temp"
-        self._attr_name = f"Probe {probe} {channel.live_entity_name} Temperature"
+        self._attr_name = f"{runtime.profile.probe_name(probe)} {channel.live_entity_name} Temperature"
 
     @property
     def native_value(self):
@@ -115,7 +115,7 @@ class Int14BatterySensor(Int14SensorBase):
         super().__init__(runtime, base_name)
         self.probe = probe
         self._attr_unique_id = f"{runtime.address}_probe_{probe}_battery"
-        self._attr_name = f"Probe {probe} Battery"
+        self._attr_name = f"{runtime.profile.probe_name(probe)} Battery"
 
     @property
     def available(self) -> bool:
@@ -143,7 +143,7 @@ class Int14TargetTempSensor(Int14SensorBase):
         self.probe = probe
         self.kind = kind
         self._attr_unique_id = f"{runtime.address}_probe_{probe}_target_{kind}_temp"
-        self._attr_name = f"Probe {probe} Target {kind.title()} Temperature"
+        self._attr_name = f"{runtime.profile.probe_name(probe)} Target {kind.title()} Temperature"
 
     @property
     def native_value(self):
@@ -165,7 +165,7 @@ class Int14AdvanceValueSensor(Int14SensorBase):
         super().__init__(runtime, base_name)
         self.probe = probe
         self._attr_unique_id = f"{runtime.address}_probe_{probe}_advance_value"
-        self._attr_name = f"Probe {probe} Advance Value"
+        self._attr_name = f"{runtime.profile.probe_name(probe)} Advance Value"
 
     @property
     def native_value(self):
@@ -415,7 +415,7 @@ class Int14DiagnosticValueSensor(Int14SensorBase):
         self.probe = probe
         self.description = description
         self._attr_unique_id = f"{runtime.address}_probe_{probe}_{description.key}"
-        self._attr_name = f"Probe {probe} {description.name}"
+        self._attr_name = f"{runtime.profile.probe_name(probe)} {description.name}"
         self._attr_native_unit_of_measurement = description.native_unit
         self._attr_state_class = description.state_class
         self._attr_entity_registry_enabled_default = description.enabled_default
@@ -460,7 +460,7 @@ class Int14CalibrationSensor(Int14SensorBase):
         self.probe = probe
         self.kind = kind
         self._attr_unique_id = f"{runtime.address}_probe_{probe}_{kind}_calibration"
-        self._attr_name = f"Probe {probe} {channel_name or kind.title()} Calibration"
+        self._attr_name = f"{runtime.profile.probe_name(probe)} {channel_name or kind.title()} Calibration"
 
     @property
     def native_value(self):

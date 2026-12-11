@@ -52,6 +52,12 @@ class ProbeLayout:
     index: int
     channels: tuple[TemperatureChannel, ...]
     label: str | None = None
+    # Entity-name prefix, e.g. "Probe B1"; the entity IDs follow it.
+    name: str | None = None
+
+    @property
+    def entity_name(self) -> str:
+        return self.name or f"Probe {self.index}"
 
     @property
     def temperature_channel_count(self) -> int:
@@ -135,6 +141,13 @@ class InkbirdIntModelProfile:
             return False
         return self.ble_auth_mode == AUTH_MODE_BW or self.authenticated_ble_diagnostic_auth_only
 
+    def probe_name(self, index: int) -> str:
+        """Entity-name prefix for a probe: its layout name, or "Probe N"."""
+        for probe in self.probe_layout:
+            if probe.index == index:
+                return probe.entity_name
+        return f"Probe {index}"
+
     @property
     def probe_layout_summary(self) -> str:
         return "; ".join(probe.summary for probe in self.probe_layout)
@@ -189,9 +202,10 @@ def _int33_layout() -> tuple[ProbeLayout, ...]:
     long_probe_channels = _mapped_multi_sensor_probe(4)
     mini_probe_channels = tuple(TemperatureChannel(f"food_{index}", f"Food {index}", parser_key=f"food_{index}") for index in range(1, 4))
     return (
-        ProbeLayout(index=1, label="Probe 1 long", channels=long_probe_channels),
-        ProbeLayout(index=2, label="Probe 2 long", channels=long_probe_channels),
-        ProbeLayout(index=3, label="Probe 3 mini", channels=mini_probe_channels),
+        # Named by colour: two black long probes and the white mini.
+        ProbeLayout(index=1, label="Probe B1 long", name="Probe B1", channels=long_probe_channels),
+        ProbeLayout(index=2, label="Probe B2 long", name="Probe B2", channels=long_probe_channels),
+        ProbeLayout(index=3, label="Probe W mini", name="Probe W", channels=mini_probe_channels),
     )
 
 

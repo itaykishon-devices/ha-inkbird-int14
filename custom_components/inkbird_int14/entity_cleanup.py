@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from typing import Protocol
 
@@ -233,3 +234,36 @@ def obsolete_profile_unique_ids(address: str, profile: ModelProfileLike, *, diag
     known.update(f"{address}_{key}" for key in base_diagnostics)
     expected.update(f"{address}_{key}" for key in supported_diagnostic_sensor_keys(profile, base_diagnostics))
     return known - expected
+
+
+def probe_entity_id_renames(
+    entries: Iterable[tuple[str, str]],
+    address: str,
+    probe_names: dict[int, str],
+) -> list[tuple[str, str]]:
+    """Entity IDs to move from ``probe_N`` to a probe's name, e.g. ``probe_b1``.
+
+    ``entries`` holds (entity_id, unique_id) pairs; ``probe_names`` maps a probe
+    index to its name, such as "Probe B1". Only entities whose unique ID belongs
+    to that probe and whose entity ID still carries ``probe_N`` are renamed, so
+    the result is empty once the migration has run. Unique IDs do not change,
+    so Home Assistant keeps each entity's history under its new ID.
+    """
+    renames = []
+    prefix = f"{address}_probe_".casefold()
+    for entity_id, unique_id in entries:
+        folded = unique_id.casefold()
+        if not folded.startswith(prefix):
+            continue
+        index_text = folded[len(prefix) :].split("_", 1)[0]
+        if not index_text.isdigit() or int(index_text) not in probe_names:
+            continue
+        index = int(index_text)
+        slug = "_".join(probe_names[index].casefold().split())
+        if slug == f"probe_{index}":
+            continue
+        domain, _, object_id = entity_id.partition(".")
+        new_object_id, count = re.subn(rf"(^|_)probe_{index}(?=_|$)", rf"\g<1>{slug}", object_id, count=1)
+        if count:
+            renames.append((entity_id, f"{domain}.{new_object_id}"))
+    return renames
