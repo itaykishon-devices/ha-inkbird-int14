@@ -141,7 +141,7 @@ def _base_schema(defaults: dict[str, Any]) -> vol.Schema:
             vol.Optional(
                 CONF_BLE_POLL_SECONDS,
                 default=_default_int(defaults, CONF_BLE_POLL_SECONDS, DEFAULT_BLE_POLL_SECONDS),
-            ): vol.All(vol.Coerce(int), vol.Range(min=5, max=300)),
+            ): vol.All(vol.Coerce(int), vol.Range(min=1, max=300)),
             vol.Optional(
                 CONF_TRANSPORT_MODE,
                 default=_default_choice(defaults, CONF_TRANSPORT_MODE, TRANSPORT_MODE_AUTO, TRANSPORT_MODES),
@@ -180,7 +180,7 @@ def _advanced_schema(defaults: dict[str, Any]) -> vol.Schema:
             vol.Optional(
                 CONF_BLE_POLL_SECONDS,
                 default=_default_int(defaults, CONF_BLE_POLL_SECONDS, DEFAULT_BLE_POLL_SECONDS),
-            ): vol.All(vol.Coerce(int), vol.Range(min=5, max=300)),
+            ): vol.All(vol.Coerce(int), vol.Range(min=1, max=300)),
             vol.Optional(
                 CONF_TRANSPORT_MODE,
                 default=_default_choice(defaults, CONF_TRANSPORT_MODE, TRANSPORT_MODE_AUTO, TRANSPORT_MODES),

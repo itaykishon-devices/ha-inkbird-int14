@@ -4,11 +4,18 @@
 
 - INT-33-BW reads over GATT, without authentication: one 37-byte `FF01`
   value carries all three probes and the station temperature, and `2A19`
-  the station and probe batteries. The profile keeps a connection open,
-  polls both and takes `FF01` notifications, and sends no Inkbird commands.
-  Station temperature and batteries are now exposed. Advertisements still
-  fill in while no connection is open, and readings are kept, not cleared,
-  while a connection is open and the station stops advertising.
+  the station and probe batteries. Station temperature and batteries are
+  now exposed. The profile keeps a connection open, takes `FF01`
+  notifications, polls `FF01` at the BLE direct-read interval and `2A19` at
+  most once a minute, and sends no Inkbird commands. Advertisements fill in
+  while no connection is open. A station no scanner can see is not
+  connected to, and when a connection ends with no current advertisements
+  the readings become unavailable.
+- The BLE direct-read interval can now be set from 1 second, down from 5.
+- A BLE outage, on any model, now logs one warning when it starts, repeats
+  at debug level, and an info line when the link recovers, instead of a
+  warning on every retry. INT-33-BW diagnostics count connections and the
+  last connection's length, and add `ble_consecutive_failures`.
 
 - INT-33-BW moves from cataloged to experimental, read-only. The station
   broadcasts one long-probe block per BLE advertisement, in the same 13-byte

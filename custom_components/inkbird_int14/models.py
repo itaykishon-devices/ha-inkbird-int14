@@ -404,8 +404,9 @@ MODEL_PROFILES: dict[str, InkbirdIntModelProfile] = {
         support_status="experimental",
         notes=(
             "Read-only GATT without authentication: FF01 carries all three probes and the station temperature in "
-            "37 bytes, notified and polled, and 2A19 the station and probe batteries. Advertisements carry one probe "
-            "block at a time and fill in while no connection is open. LAN, cloud and writes are not implemented."
+            "37 bytes, notified and polled over a connection held open, and 2A19 the station and probe batteries. "
+            "Advertisements carry one probe block at a time and fill in while no connection is open. LAN, cloud and "
+            "writes are not implemented."
         ),
         allows_ble_diagnostics=True,
         continuous_gatt_polling=True,

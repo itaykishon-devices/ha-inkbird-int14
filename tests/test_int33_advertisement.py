@@ -300,3 +300,93 @@ def test_readings_survive_lost_advertisements_while_connected(monkeypatch) -> No
     runtime.data["ble_connected"] = False
     lost(None)
     assert runtime.data["probe_1_food_1_f_tenths"] is None
+
+
+def test_unseen_station_is_not_connected_to(monkeypatch) -> None:
+    runtime, _, bluetooth = _runtime(monkeypatch)
+    bluetooth.async_ble_device_from_address = Mock(return_value=None)
+    namespace = runtime._connect.__globals__
+    try:
+        asyncio.run(runtime._connect())
+    except namespace["BleStationNotVisible"]:
+        pass
+    else:
+        raise AssertionError("an unseen station must not be connected to")
+    namespace["establish_connection"].assert_not_awaited()
+    assert runtime.data["ble_last_connect_error"] == "device_not_seen"
+
+
+def test_held_connection_reads_live_each_poll_and_batteries_once_a_minute(monkeypatch) -> None:
+    runtime, _, _ = _runtime(monkeypatch)
+    runtime.ble_poll_seconds = 1
+    namespace = runtime._listen.__globals__
+    clock = {"now": 0.0}
+    reads = []
+
+    async def fake_sleep(seconds):
+        clock["now"] += seconds
+        if clock["now"] >= 125:
+            client.is_connected = False
+
+    async def read(client_, uuids):
+        reads.append((clock["now"], uuids))
+
+    client = SimpleNamespace(is_connected=True)
+    monkeypatch.setattr(runtime, "_read_values", read)
+    monkeypatch.setitem(namespace, "asyncio", SimpleNamespace(sleep=fake_sleep))
+    monkeypatch.setitem(namespace, "time", SimpleNamespace(monotonic=lambda: clock["now"], time=time.time))
+    asyncio.run(runtime._listen(client))
+    live = "0000ff01-0000-1000-8000-00805f9b34fb"
+    battery = "00002a19-0000-1000-8000-00805f9b34fb"
+    assert len(reads) == 124
+    assert all(uuids[0] == live for _, uuids in reads)
+    assert [now for now, uuids in reads if battery in uuids] == [60, 120]
+
+
+def test_poll_interval_can_be_one_second(monkeypatch) -> None:
+    runtime, _, _ = _runtime(monkeypatch)
+    namespace = runtime._listen.__globals__
+    held = namespace["Int14Runtime"](SimpleNamespace(), ADDRESS, "BLE only", model="int33_bw", ble_poll_seconds=1)
+    assert held.ble_poll_seconds == 1
+    assert runtime.profile.continuous_gatt_polling is True
+
+
+def test_dropped_connection_clears_readings_unless_broadcasts_are_current(monkeypatch) -> None:
+    runtime, _, _ = _runtime(monkeypatch)
+    runtime._notification("0000ff01-0000-1000-8000-00805f9b34fb", bytearray(GATT_FF01))
+    runtime._set_ble_connected(True)
+    runtime.data["ble_advertisement_last_epoch_s"] = int(time.time())
+    runtime._set_ble_connected(False)
+    assert runtime.data["probe_1_food_1_f_tenths"] == 788
+
+    runtime._set_ble_connected(True)
+    runtime.data["ble_advertisement_last_epoch_s"] = None
+    runtime._set_ble_connected(False)
+    assert runtime.data["probe_1_food_1_f_tenths"] is None
+
+
+def test_connection_count_and_duration_are_recorded(monkeypatch) -> None:
+    runtime, _, _ = _runtime(monkeypatch)
+    runtime._set_ble_connected(True)
+    runtime._set_ble_connected(True)
+    runtime._set_ble_connected(False)
+    assert runtime.data["ble_connection_count"] == 1
+    assert runtime.data["ble_last_session_seconds"] >= 0
+
+
+def test_an_outage_warns_once_and_logs_recovery(monkeypatch, caplog) -> None:
+    runtime, _, _ = _runtime(monkeypatch)
+    logger_name = runtime._note_ble_failure.__globals__["_LOGGER"].name
+    runtime.data["ble_connected"] = True
+    with caplog.at_level(logging.DEBUG, logger=logger_name):
+        for _ in range(5):
+            runtime._note_ble_failure(TimeoutError("timed out"))
+        runtime._note_ble_success()
+    records = [record for record in caplog.records if record.name == logger_name]
+    levels = [record.levelno for record in records]
+    assert levels.count(logging.WARNING) == 1
+    assert levels.count(logging.DEBUG) == 4
+    assert records[-1].levelno == logging.INFO
+    assert "after 5 failed attempts" in records[-1].getMessage()
+    assert runtime.data["ble_connected"] is False
+    assert runtime.data["ble_consecutive_failures"] == 0

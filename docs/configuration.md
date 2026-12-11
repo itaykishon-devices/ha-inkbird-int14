@@ -18,7 +18,7 @@ the station's BLE address, a display name and the transport mode. Optional
 Tuya LAN fields include host, device ID, local key, protocol version, port
 and poll interval. The connection test before saving is optional.
 
-The BLE fallback direct-read interval is configurable from 5 to 300 seconds,
+The BLE fallback direct-read interval is configurable from 1 to 300 seconds,
 with a default of 10 seconds. It matters for profiles that keep a GATT
 session open; it does not throttle valid notifications.
 

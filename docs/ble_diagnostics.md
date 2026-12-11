@@ -53,7 +53,7 @@ The downloaded diagnostic includes sanitized service/characteristic metadata, re
 
 INT-12E-BW has community-validated read-only BLE support in stable `v0.2.6`. It exposes ten temperatures from two physical probes: Food 1-4 and Ambient for each probe, plus station temperature and the three battery values reported by GATT.
 
-While connected, valid notifications are applied immediately and have been observed roughly every three seconds. The configurable `BLE fallback direct-read interval` does not throttle those notifications. It controls only the safety-net read of the temperature and battery characteristics when no fresh notification has arrived; the default is 10 seconds and the allowed range is 5-300 seconds.
+While connected, valid notifications are applied immediately and have been observed roughly every three seconds. The configurable `BLE fallback direct-read interval` does not throttle those notifications. It controls only the safety-net read of the temperature and battery characteristics when no fresh notification has arrived; the default is 10 seconds and the allowed range is 1-300 seconds.
 
 The station has also been observed ending each connection after about 30 seconds with reason `0x13` (remote user terminated connection). This is device behavior, not a failed Home Assistant write. The integration reconnects automatically with bounded backoff, so a short unavailable gap between sessions is expected.
 

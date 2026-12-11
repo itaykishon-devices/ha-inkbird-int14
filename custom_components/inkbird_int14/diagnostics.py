@@ -56,6 +56,7 @@ RUNTIME_DIAGNOSTIC_KEYS = {
     "ble_poll_seconds",
     "ble_connection_count",
     "ble_connect_failure_count",
+    "ble_consecutive_failures",
     "ble_last_connect_attempt_epoch_s",
     "ble_last_connect_error",
     "ble_last_connected_epoch_s",

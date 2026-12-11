@@ -31,7 +31,7 @@ Modern Inkbird probes are not always one probe equals one temperature. Some prob
 | `int14s_bw` | 4 probes, each expected to expose `food_1`, `food_2`, `food_3`, `food_4` and `ambient`. |
 | `int12e_bw` | 2 probes, each expected to expose `food_1`, `food_2`, `food_3`, `food_4` and `ambient`. |
 | `int31_bw` | 1 probe expected to expose `food_1`, `food_2`, `food_3`, `food_4` and `ambient`. |
-| `int33_bw` | 2 long probes, each with `food_1`, `food_2`, `food_3`, `food_4` and `ambient`; probe 3 mini with `food_1`, `food_2` and `food_3`. All read from BLE advertisements. |
+| `int33_bw` | 2 long probes, each with `food_1`, `food_2`, `food_3`, `food_4` and `ambient`; probe 3 mini with `food_1`, `food_2` and `food_3`. Read over GATT and from BLE advertisements. |
 | `int11s_b` | 1 probe expected to expose `food_1`, `food_2`, `food_3`, `food_4` and `ambient`. |
 
 These layouts come from the vendor app model definitions, where the app initializes physical probe records and their per-probe sensor lists. That is enough to model the expected shape, but it is not enough to claim live support for every channel. Live support also needs validated BLE frames, Tuya LAN DP mapping or cloud history mapping.
@@ -76,7 +76,11 @@ A connection needs no pairing or authentication to read. The station's Bluetooth
 
 The status bytes read `0x1b` and `0x1c` in the first capture, not the `0x64` seen in advertisements. Their meaning is unknown and they are not exposed. `2A19` (read, notify) holds four battery percentages, station first, then probes 1-3, decoded as on INT-12E-BW. The first capture read 99, 100, 100, 100; the order is not yet confirmed against the display.
 
-The profile keeps a connection open, polls `FF01` and `2A19` and takes `FF01` notifications as they arrive, and reconnects after a dropped session. It sends no Inkbird commands. Other characteristics in the `FF00` service, including a 512-byte `FF04` value that looks like a temperature history, are not decoded.
+The profile keeps a connection open, takes `FF01` notifications as they arrive, and reads `FF01` every `BLE fallback direct-read interval`, which can be as short as 1 second. It reads `2A19` at most once a minute, since batteries change slowly. It sends no Inkbird commands. The connection held for hours on the first night of use. The station accepts one connection at a time, so while Home Assistant holds it, a phone cannot connect.
+
+When no Bluetooth scanner can see the station, for example because it is switched off, the profile does not attempt a connection, which would retry for a minute and fail. The first failure of an outage is logged as a warning, repeats at debug level, and recovery at info level. Diagnostics count connections and record how long the last one lasted (`ble_connection_count`, `ble_last_session_seconds`), which shows whether the station is dropping it. When a connection ends and no advertisements are current, the readings become unavailable rather than keep their last values.
+
+Other characteristics in the `FF00` service, including a 512-byte `FF04` value that looks like a temperature history, are not decoded.
 
 The first connection attempts, through a Bluetooth adapter passed through to the Home Assistant VM, timed out without the station's icon reacting. Through an ESPHome Bluetooth proxy next to the station, with active connections enabled, the connection succeeded.
 
@@ -132,7 +136,7 @@ The capture also confirmed a three-byte 2A19 battery value: station, probe 1 and
 
 Community hardware testing confirms that all ten entities populate with plausible values and that `Food 4` is the tip sensor on both probes. Mapping of `Food 1-3` to the remaining physical sections is still pending.
 
-While connected, valid FF01 notifications update Home Assistant immediately and were observed at roughly three-second intervals. The runtime also reads FF01 and 2A19 directly every 10 seconds by default as a fallback; that interval can be changed from 5 to 300 seconds in the integration options and does not throttle notifications. Community testing shows that the station closes the connection itself after approximately 30 seconds with BLE reason `0x13`; the integration waits 5 seconds, reconnects and resumes both paths. Actual connection failures retain a longer backoff. Transient ESPHome `status=133` connection errors can still occur and are retried.
+While connected, valid FF01 notifications update Home Assistant immediately and were observed at roughly three-second intervals. The runtime also reads FF01 and 2A19 directly every 10 seconds by default as a fallback; that interval can be changed from 1 to 300 seconds in the integration options and does not throttle notifications. Community testing shows that the station closes the connection itself after approximately 30 seconds with BLE reason `0x13`; the integration waits 5 seconds, reconnects and resumes both paths. Actual connection failures retain a longer backoff. Transient ESPHome `status=133` connection errors can still occur and are retried.
 
 The BLE temperature/battery transport is community validated. Mapping of `Food 1-3` to exact physical positions is still incomplete, but it does not affect parsing or transport reliability. Tuya LAN, cloud history, every write control and unvalidated protocol-state entities remain disabled.
 

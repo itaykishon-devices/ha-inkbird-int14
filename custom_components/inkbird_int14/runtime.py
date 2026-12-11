@@ -76,9 +76,15 @@ from .protocol import (
 
 _LOGGER = logging.getLogger(__name__)
 
+
+class BleStationNotVisible(RuntimeError):
+    """No connectable Home Assistant scanner can currently see the station."""
+
+
 NOTIFY_UUIDS = {LIVE_UUID, WRITE_UUID, STATE_UUID, BATTERY_UUID}
 READ_ON_CONNECT_UUIDS = (LIVE_UUID, WRITE_UUID, STATE_UUID, BATTERY_UUID)
 BLE_DISCONNECT_CALLBACK_MODELS = {MODEL_INT11S_B, MODEL_INT12_BW}
+CONNECTION_METRIC_MODELS = {MODEL_INT12_BW, MODEL_INT33_BW}
 SESSION_SECONDS = 20
 RECONNECT_DELAY_SECONDS = 25
 CONTINUOUS_GATT_RECONNECT_DELAY_SECONDS = 5
@@ -93,6 +99,7 @@ BLE_DIAGNOSTIC_AUTH_TIMEOUT_SECONDS = 5
 BLE_DIAGNOSTIC_MAX_NOTIFICATIONS = 64
 BLE_DIAGNOSTIC_HEX_LIMIT = 320
 BLE_ADVERTISEMENT_FRESH_SECONDS = 180
+BATTERY_POLL_MIN_SECONDS = 60
 
 
 def _normalize_ble_name(value: object) -> str:
@@ -116,7 +123,7 @@ class Int14Runtime:
         self.transport_mode = transport_mode if transport_mode in TRANSPORT_MODES else TRANSPORT_MODE_AUTO
         self.cloud_history_config = cloud_history_config
         self.lan_config = lan_config
-        self.ble_poll_seconds = max(5, min(int(ble_poll_seconds), 300))
+        self.ble_poll_seconds = max(1, min(int(ble_poll_seconds), 300))
         self.data: dict[str, Any] = {}
         self.request_init_on_connect = False
         self._listeners: list[Callable[[], None]] = []
@@ -307,6 +314,7 @@ class Int14Runtime:
                         if not self.ble_enabled:
                             continue
                         self._client = client
+                        self._note_ble_success()
                         self._set_ble_connected(True)
                         if self.profile.key in BLE_DISCONNECT_CALLBACK_MODELS:
                             await asyncio.wait_for(self._subscribe(client), BLE_SESSION_SETUP_TIMEOUT_SECONDS)
@@ -330,9 +338,24 @@ class Int14Runtime:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001
-                _LOGGER.warning("INT14 BLE loop failed: %s", exc)
-                self._set_ble_connected(False)
+                self._note_ble_failure(exc)
                 await self._sleep_or_mode_change(max(10, self._ble_reconnect_delay_seconds))
+
+    def _note_ble_success(self) -> None:
+        failures = self.data.get("ble_consecutive_failures", 0)
+        if failures:
+            _LOGGER.info("INT14 BLE link to %s restored after %d failed attempts", self.profile.app_model, failures)
+        self.data["ble_consecutive_failures"] = 0
+
+    def _note_ble_failure(self, exc: Exception) -> None:
+        """Warn once per outage; repeats go to debug until the link recovers."""
+        failures = self.data.get("ble_consecutive_failures", 0) + 1
+        self.data["ble_consecutive_failures"] = failures
+        if failures == 1:
+            _LOGGER.warning("INT14 BLE loop failed: %s (repeats are logged at debug level until it recovers)", exc)
+        else:
+            _LOGGER.debug("INT14 BLE loop failed (attempt %d): %s", failures, exc)
+        self._set_ble_connected(False)
 
     @property
     def ble_enabled(self) -> bool:
@@ -459,6 +482,10 @@ class Int14Runtime:
             self.data["ble_last_connect_error"] = None
             return client
         if device is None:
+            if self.profile.key == MODEL_INT33_BW:
+                # A switched-off station: connecting would retry for a minute and fail.
+                self.data["ble_last_connect_error"] = "device_not_seen"
+                raise BleStationNotVisible(f"{self.profile.app_model} is not visible to a connectable Home Assistant Bluetooth scanner")
             device = BLEDevice(self.address, self.profile.app_model, {})
         return await establish_connection(BleakClient, device, self.profile.app_model, max_attempts=4, timeout=20.0)
 
@@ -476,10 +503,19 @@ class Int14Runtime:
                     await asyncio.wait_for(self._read_values(client, uuids), CONTINUOUS_GATT_READ_TIMEOUT_SECONDS)
             return
         if self.profile.continuous_gatt_polling:
+            # INT-33-BW can poll every second; its batteries are read at most once a minute.
+            throttle_battery = self.profile.key == MODEL_INT33_BW
+            battery_due = time.monotonic() + BATTERY_POLL_MIN_SECONDS
             while client.is_connected and self.ble_enabled:
                 await asyncio.sleep(self.ble_poll_seconds)
                 if client.is_connected and self.ble_enabled:
-                    await self._read_values(client, (LIVE_UUID, BATTERY_UUID))
+                    uuids = (LIVE_UUID, BATTERY_UUID)
+                    if throttle_battery:
+                        if time.monotonic() >= battery_due:
+                            battery_due = time.monotonic() + BATTERY_POLL_MIN_SECONDS
+                        else:
+                            uuids = (LIVE_UUID,)
+                    await self._read_values(client, uuids)
             return
         deadline = asyncio.get_running_loop().time() + SESSION_SECONDS
         while client.is_connected and self.ble_enabled and asyncio.get_running_loop().time() < deadline:
@@ -1747,7 +1783,7 @@ class Int14Runtime:
         self.data["battery_report_quality"] = quality
 
     def _set_ble_connected(self, connected: bool) -> None:
-        if self.profile.key == MODEL_INT12_BW and connected != bool(self.data.get("ble_connected")):
+        if self.profile.key in CONNECTION_METRIC_MODELS and connected != bool(self.data.get("ble_connected")):
             now = int(time.time())
             if connected:
                 self.data["ble_connection_count"] = self.data.get("ble_connection_count", 0) + 1
@@ -1755,8 +1791,13 @@ class Int14Runtime:
             else:
                 self.data["ble_last_disconnected_epoch_s"] = now
                 self.data["ble_last_session_seconds"] = max(0, now - self.data.get("ble_last_connected_epoch_s", now))
+        was_connected = bool(self.data.get("ble_connected"))
         self.data["ble_connected"] = connected
         self._refresh_transport_state()
+        # While connected, losing the advertisements cleared nothing; clear now
+        # unless broadcasts are still current.
+        if was_connected and not connected and self.advertisement_enabled and not self._advertisement_fresh():
+            self._advertisement_unavailable(None)
 
     def _refresh_transport_state(self, notify: bool = True) -> None:
         last_battery = self.data.get("last_battery_update_epoch_s")
