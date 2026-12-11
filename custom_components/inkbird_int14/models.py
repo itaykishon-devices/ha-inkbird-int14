@@ -85,6 +85,10 @@ class InkbirdIntModelProfile:
     supports_base_temperature: bool = True
     allows_ble_diagnostics: bool = False
     allows_authenticated_ble_diagnostics: bool = False
+    # Authenticated diagnostic sends only the challenge and its response, no snapshot queries.
+    authenticated_ble_diagnostic_auth_only: bool = False
+    # Minimum seconds, from connecting, that a diagnostic holds its connection; 0 keeps the usual capture.
+    ble_diagnostic_hold_seconds: int = 0
     continuous_gatt_polling: bool = False
     # Pause before reconnecting after the station closes a connection; None keeps the runtime default.
     gatt_reconnect_delay_seconds: int | None = None
@@ -125,7 +129,9 @@ class InkbirdIntModelProfile:
     @property
     def supports_authenticated_ble_diagnostics(self) -> bool:
         """Allow an explicitly reviewed BW session/snapshot diagnostic."""
-        return self.ble_auth_mode == AUTH_MODE_BW and self.allows_authenticated_ble_diagnostics
+        if not self.allows_authenticated_ble_diagnostics:
+            return False
+        return self.ble_auth_mode == AUTH_MODE_BW or self.authenticated_ble_diagnostic_auth_only
 
     @property
     def probe_layout_summary(self) -> str:
@@ -413,6 +419,11 @@ MODEL_PROFILES: dict[str, InkbirdIntModelProfile] = {
             "and advertisements fill in meanwhile. LAN, cloud and writes are not implemented."
         ),
         allows_ble_diagnostics=True,
+        # Test whether the station accepts the INT-14S-BW login, and whether a
+        # logged-in connection outlives the 32 s limit.
+        allows_authenticated_ble_diagnostics=True,
+        authenticated_ble_diagnostic_auth_only=True,
+        ble_diagnostic_hold_seconds=45,
         continuous_gatt_polling=True,
         gatt_reconnect_delay_seconds=1,
         ble_connected_grace_seconds=30,

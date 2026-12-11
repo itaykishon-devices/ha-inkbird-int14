@@ -80,6 +80,8 @@ The profile keeps a connection open, takes `FF01` notifications as they arrive, 
 
 When no Bluetooth scanner can see the station, for example because it is switched off, the profile does not attempt a connection, which would retry for a minute and fail. The first failure of an outage is logged as a warning, repeats at debug level, and recovery at info level. Diagnostics count connections and record how long the last one lasted (`ble_connection_count`, `ble_last_session_seconds`), which shows whether the station is dropping it. When a connection ends and no advertisements are current, the readings become unavailable rather than keep their last values.
 
+`Capture Authenticated BLE Diagnostics` tests whether the station accepts the INT-14S-BW login. It writes only the challenge request `01fb` to `FF02` and, if the station answers with a challenge, the computed response; it sends no snapshot queries and no settings. It holds the connection for 45 seconds from connecting, and the diagnostics record `ble_debug_auth_ok`, whether the station closed the link (`ble_debug_closed_by_station`) and after how long (`ble_debug_connected_seconds`). That shows whether a logged-in connection outlives the 32-second limit, and whether the write commands of the INT-14S-BW family are worth testing.
+
 Other characteristics in the `FF00` service, including a 512-byte `FF04` value that looks like a temperature history, are not decoded.
 
 The first connection attempts, through a Bluetooth adapter passed through to the Home Assistant VM, timed out without the station's icon reacting. Through an ESPHome Bluetooth proxy next to the station, with active connections enabled, the connection succeeded.

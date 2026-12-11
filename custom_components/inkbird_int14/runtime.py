@@ -668,6 +668,9 @@ class Int14Runtime:
                 "ble_debug_post_auth_read_values": [],
                 "ble_debug_auth_challenge_received": False,
                 "ble_debug_auth_ok": None,
+                "ble_debug_hold_seconds": self.profile.ble_diagnostic_hold_seconds,
+                "ble_debug_connected_seconds": None,
+                "ble_debug_closed_by_station": None,
             }
         )
         self._notify_listeners()
@@ -701,13 +704,20 @@ class Int14Runtime:
                 )
                 return
 
+            station_closed = asyncio.Event()
+
+            def diagnostic_disconnected(_client: BleakClient) -> None:
+                station_closed.set()
+
             client = await establish_connection(
                 BleakClient,
                 device,
                 f"{self.profile.app_model} diagnostic",
+                disconnected_callback=diagnostic_disconnected,
                 max_attempts=2,
                 timeout=20.0,
             )
+            connected_at = time.monotonic()
             self.data["ble_debug_status"] = "connected"
 
             service_uuids: list[str] = []
@@ -784,7 +794,16 @@ class Int14Runtime:
                     characteristics,
                 )
             if started_notify:
-                await asyncio.sleep(BLE_DIAGNOSTIC_CAPTURE_SECONDS)
+                # Capture for the usual time, or until the profile's hold time has passed
+                # since connecting if that is later; stop early if the station closes the link.
+                elapsed = time.monotonic() - connected_at
+                remaining = max(BLE_DIAGNOSTIC_CAPTURE_SECONDS, self.profile.ble_diagnostic_hold_seconds - elapsed)
+                try:
+                    await asyncio.wait_for(station_closed.wait(), timeout=remaining)
+                except TimeoutError:
+                    pass
+            self.data["ble_debug_closed_by_station"] = station_closed.is_set()
+            self.data["ble_debug_connected_seconds"] = round(time.monotonic() - connected_at, 1)
             self.data["ble_debug_notification_count"] = len(self.data["ble_debug_notifications"])
             if authenticated and self.data.get("ble_debug_auth_ok") is not True:
                 self.data["ble_debug_status"] = "complete_auth_failed"
@@ -833,6 +852,8 @@ class Int14Runtime:
             return
         if self.data.get("ble_debug_auth_ok") is not True:
             self.data["ble_debug_last_error"] = "auth_rejected"
+            return
+        if self.profile.authenticated_ble_diagnostic_auth_only:
             return
         for index, payload in enumerate(diagnostic_snapshot_query_chunks(), start=1):
             if not await self._write_ble_diagnostic_command(client, payload, f"snapshot_query_{index}"):

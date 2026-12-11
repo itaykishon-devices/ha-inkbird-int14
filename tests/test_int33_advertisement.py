@@ -452,3 +452,56 @@ def test_stop_reports_disconnected_at_once(monkeypatch) -> None:
         assert runtime._ble_link_down_handle is None
 
     asyncio.run(scenario())
+
+
+def test_login_test_is_offered_and_holds_long_enough(monkeypatch) -> None:
+    runtime, _, _ = _runtime(monkeypatch)
+    profile = runtime.profile
+    assert profile.supports_authenticated_ble_diagnostics is True
+    assert profile.authenticated_ble_diagnostic_auth_only is True
+    assert profile.ble_diagnostic_hold_seconds == 45
+
+
+def test_login_test_sends_only_the_handshake(monkeypatch) -> None:
+    runtime, _, _ = _runtime(monkeypatch)
+    runtime._listen.__globals__.update(runpy.run_path(str(COMPONENT / "auth.py")))
+    sent = []
+
+    async def write(client, payload, label):
+        sent.append((label, payload.hex()))
+        return True
+
+    monkeypatch.setattr(runtime, "_write_ble_diagnostic_command", write)
+    challenge, ack = asyncio.Event(), asyncio.Event()
+    challenge.set()
+    ack.set()
+    runtime.data["ble_debug_auth_ok"] = True
+    asyncio.run(runtime._run_authenticated_ble_diagnostic(object(), auth_challenge_event=challenge, auth_ack_event=ack))
+    assert sent == [("auth_challenge_request", "01fb")]
+
+
+def test_other_profiles_keep_their_snapshot_queries(monkeypatch) -> None:
+    runtime, _, _ = _runtime(monkeypatch)
+    namespace = runtime._listen.__globals__
+    namespace.update(runpy.run_path(str(COMPONENT / "auth.py")))
+    int14s = namespace["Int14Runtime"](SimpleNamespace(), ADDRESS, "BLE only", model="int14s_bw")
+    assert int14s.profile.authenticated_ble_diagnostic_auth_only is False
+    assert int14s.profile.ble_diagnostic_hold_seconds == 0
+    sent = []
+
+    async def write(client, payload, label):
+        sent.append(label)
+        return True
+
+    async def no_sleep(seconds):
+        return None
+
+    monkeypatch.setattr(int14s, "_write_ble_diagnostic_command", write)
+    monkeypatch.setitem(namespace, "asyncio", SimpleNamespace(sleep=no_sleep, wait_for=asyncio.wait_for, Event=asyncio.Event))
+    challenge, ack = asyncio.Event(), asyncio.Event()
+    challenge.set()
+    ack.set()
+    int14s.data["ble_debug_auth_ok"] = True
+    asyncio.run(int14s._run_authenticated_ble_diagnostic(object(), auth_challenge_event=challenge, auth_ack_event=ack))
+    assert sent[0] == "auth_challenge_request"
+    assert any(label.startswith("snapshot_query_") for label in sent)
